@@ -42,12 +42,12 @@ CLIENT_ID = "991b54b2-7e67-47ef-81fe-572e21c59899"
 #
 # The release version. Keep in sync with manifest.json — pinned by a source
 # contract in tests/test_source_contracts.py.
-INTEGRATION_VERSION = "2.0.0"
+INTEGRATION_VERSION = "2.0.1"
 # The version sent in the User-Agent. Hoval's gateway admits clients by this
 # version and has admitted only 1.1.0 (#24); 2.x requests were still refused on
-# 2026-11-23 and Hoval had not answered the request to admit them. Owner
-# decision 2026-11-23: 2.0.0 ships identifying as 1.1.0, as the 2.0.0-beta.1
-# test build did. This is stated in CHANGELOG.md and the README. Its cloud
+# 2026-11-23 and 2026-12-15, and Hoval had not answered the request to admit
+# them. Owner decision 2026-11-23: 2.x ships identifying as 1.1.0, as the
+# 2.0.0-beta.1 test build did. This is stated in CHANGELOG.md and the README. Its cloud
 # requests are those of 1.1.0 or fewer (same polling floor and TTLs; hybrid
 # entries skip live-values for Modbus-served units). Switch back to
 # INTEGRATION_VERSION once Hoval admits 2.x.
