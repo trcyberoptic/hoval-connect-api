@@ -263,7 +263,7 @@ class TestUserAgentOverride:
     def test_user_agent_sends_the_admitted_version(self):
         """Hoval admits client versions by the version in the User-Agent (#24).
 
-        Only 1.1.0 is admitted, so 2.0.0 identifies as 1.1.0 (owner decision
+        Only 1.1.0 is admitted, so 2.x identifies as 1.1.0 (owner decision
         2026-11-23, disclosed in CHANGELOG.md). Changing this string locks out
         every user until Hoval admits the new value.
         """
