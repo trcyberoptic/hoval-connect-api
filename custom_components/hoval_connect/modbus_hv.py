@@ -88,6 +88,9 @@ class HvModbusReading:
     maintenance_interval_weeks: int | None
     maintenance_weeks_remaining: int | None
     co2_extract: int | None
+    co2_extract_ppm: int | None
+    voc_extract_ppm: int | None
+    voc_outside_ppm: int | None
     filter_cleaning_enabled: bool | None
     filter_cleaning_interval_weeks: int | None
     # None = not read yet, () = none active.
@@ -96,6 +99,18 @@ class HvModbusReading:
 
 def _u8(word: int) -> int | None:
     return None if word == _U8_NONE else word
+
+
+def _u16_ppm(word: int) -> int | None:
+    # DP 37607 (CO2 Abluft Rohwert) and DP 37609 (VOC Abluft Rohwert), 450..10000 ppm.
+    # Unfitted units read 0 (measured live on HV 520); 0xFFFF is the U16 sentinel.
+    return None if word in (0, _U16_NONE) else word
+
+
+def _s16_ppm(word: int) -> int | None:
+    # DP 37612 (VOC Aussenluft Rohwert), 450..10000 ppm (S16).
+    # 0 = unfitted (measured live), 0x7FFF / negative (0x8000..0xFFFF) = sentinel/invalid.
+    return None if word == 0 or word >= 0x7FFF else word
 
 
 def _s16_tenths(word: int) -> float | None:
@@ -151,11 +166,16 @@ def decode_hv(
         control_state=HV_CONTROL_STATES[block[9]] if block[9] < len(HV_CONTROL_STATES) else None,
         outside_temperature=_s16_tenths(block[10]),
         exhaust_temperature=_s16_tenths(block[11]),
+        # DP 38600 "Ventilator Fortluft soll" (commentary & Hoval Dec 2026 HA YAML:
+        # "Luftmenge Ist"); DP 38606 at block[3] is "Luftmenge Soll" (= cloud airVolume).
         exhaust_fan_target=_u8(block[12]),
         maintenance_enabled=(m[0] == 1) if m else None,
         maintenance_interval_weeks=_u32(m[1], m[2]) if m else None,
         maintenance_weeks_remaining=_s32(m[3], m[4]) if m else None,
         co2_extract=_u8(m[6]) if m else None,
+        co2_extract_ppm=_u16_ppm(m[7]) if m else None,
+        voc_extract_ppm=_u16_ppm(m[8]) if m else None,
+        voc_outside_ppm=_s16_ppm(m[9]) if m else None,
         filter_cleaning_enabled=(m[10] == 1) if m else None,
         filter_cleaning_interval_weeks=_u32(m[11], m[12]) if m else None,
         active_errors=_decode_errors(errors),

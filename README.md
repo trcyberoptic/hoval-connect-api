@@ -241,7 +241,7 @@ briefly releases its own connection so the check can reach the gateway.
 | | Hybrid | Local only |
 |---|---|---|
 | Live values: air volume, humidity, target humidity, exhaust and outside temperature | Modbus, every poll | Modbus, every poll |
-| Control status, operating selection, air-quality control, CO₂/VOC (the sensors removed in v1.1.0, **back under their old entity IDs**; CO₂/VOC only where a sensor is fitted) | Modbus | Modbus |
+| Control status, operating selection, air-quality control, CO₂/VOC in % (the sensors removed in v1.1.0, **back under their old entity IDs**) plus raw CO₂/VOC in ppm (only where a sensor is fitted; read every 5 minutes with the maintenance block) | Modbus | Modbus |
 | Exhaust fan target, weeks until maintenance, filter-cleaning interval, active error code | Modbus | Modbus |
 | *Gateway clock offset* (diagnostic, plant level): how many seconds the gateway's clock differs from Home Assistant's, with the gateway time as attribute. Read every 5 minutes; only created if the gateway has the datapoint | Modbus | Modbus |
 | Program select, fan on/off | written over Modbus | written over Modbus |

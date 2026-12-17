@@ -378,6 +378,15 @@
       "hv_voc_outside": {
         "name": "VOC outside air"
       },
+      "hv_co2_extract_ppm": {
+        "name": "CO₂ extract air (ppm)"
+      },
+      "hv_voc_extract_ppm": {
+        "name": "VOC extract air (ppm)"
+      },
+      "hv_voc_outside_ppm": {
+        "name": "VOC outside air (ppm)"
+      },
       "hv_exhaust_fan_target": {
         "name": "Exhaust fan target"
       },

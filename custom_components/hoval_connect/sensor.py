@@ -14,6 +14,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    CONCENTRATION_PARTS_PER_MILLION,
     PERCENTAGE,
     EntityCategory,
     UnitOfEnergy,
@@ -291,6 +292,42 @@ CIRCUIT_SENSOR_DESCRIPTIONS: tuple[HovalSensorEntityDescription, ...] = (
         circuit_types=frozenset({CIRCUIT_TYPE_HV}),
         exists_fn=lambda c: _has_modbus(c) and c.modbus.voc_outside is not None,
         modbus_value_fn=lambda r: r.voc_outside,
+    ),
+    # Raw ppm air-quality datapoints in the HV maintenance block (DP 37607/37609/37612,
+    # registers 28941-28943 on unit 520; Hoval's Dec 2026 HA YAML exposes 28942).
+    # Read on the 5-minute maintenance cadence; created only where a sensor is fitted.
+    HovalSensorEntityDescription(
+        key="hv_co2_extract_ppm",
+        translation_key="hv_co2_extract_ppm",
+        device_class=SensorDeviceClass.CARBON_DIOXIDE,
+        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:molecule-co2",
+        circuit_types=frozenset({CIRCUIT_TYPE_HV}),
+        exists_fn=lambda c: _has_modbus(c) and c.modbus.co2_extract_ppm is not None,
+        modbus_value_fn=lambda r: r.co2_extract_ppm,
+    ),
+    HovalSensorEntityDescription(
+        key="hv_voc_extract_ppm",
+        translation_key="hv_voc_extract_ppm",
+        device_class=SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
+        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:air-filter",
+        circuit_types=frozenset({CIRCUIT_TYPE_HV}),
+        exists_fn=lambda c: _has_modbus(c) and c.modbus.voc_extract_ppm is not None,
+        modbus_value_fn=lambda r: r.voc_extract_ppm,
+    ),
+    HovalSensorEntityDescription(
+        key="hv_voc_outside_ppm",
+        translation_key="hv_voc_outside_ppm",
+        device_class=SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
+        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:weather-windy",
+        circuit_types=frozenset({CIRCUIT_TYPE_HV}),
+        exists_fn=lambda c: _has_modbus(c) and c.modbus.voc_outside_ppm is not None,
+        modbus_value_fn=lambda r: r.voc_outside_ppm,
     ),
     HovalSensorEntityDescription(
         key="hv_exhaust_fan_target",

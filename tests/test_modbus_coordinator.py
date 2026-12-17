@@ -245,7 +245,10 @@ def test_close_closes_modbus_client(runtime):
 
 def test_module_exports(runtime):
     assert "hv_active_error" in runtime.const.MODBUS_BACKED_KEYS
-    assert len(runtime.const.MODBUS_BACKED_KEYS) == 18
+    assert {"hv_co2_extract_ppm", "hv_voc_extract_ppm", "hv_voc_outside_ppm"} <= (
+        runtime.const.MODBUS_BACKED_KEYS
+    )
+    assert len(runtime.const.MODBUS_BACKED_KEYS) == 21
 
 
 # --- Hybrid mode (cloud account + Modbus gateway) ---------------------------

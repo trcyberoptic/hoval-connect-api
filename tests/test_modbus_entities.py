@@ -31,6 +31,8 @@ class _CoordinatorEntity:
 class _Device(StrEnum):
     ENUM = "enum"
     CO2 = "carbon_dioxide"
+    CARBON_DIOXIDE = "carbon_dioxide"
+    VOLATILE_ORGANIC_COMPOUNDS_PARTS = "volatile_organic_compounds_parts"
     HUMIDITY = "humidity"
     TEMPERATURE = "temperature"
     TIMESTAMP = "timestamp"
@@ -154,6 +156,9 @@ def _reading(rt, **overrides):
         maintenance_interval_weeks=26,
         maintenance_weeks_remaining=12,
         co2_extract=None,
+        co2_extract_ppm=None,
+        voc_extract_ppm=None,
+        voc_outside_ppm=None,
         filter_cleaning_enabled=False,
         filter_cleaning_interval_weeks=8,
         active_errors=(),
@@ -286,13 +291,63 @@ def test_co2_sensor_only_when_fitted(ent):
     keys = _created_keys(ent, coordinator)
     assert "P1_1.50.0_hv_co2_extract" not in keys
     assert "P1_1.50.0_hv_voc_extract" not in keys
+    assert "P1_1.50.0_hv_co2_extract_ppm" not in keys
+    assert "P1_1.50.0_hv_voc_extract_ppm" not in keys
+    assert "P1_1.50.0_hv_voc_outside_ppm" not in keys
     assert "P1_1.50.0_hv_active_error" in keys
     coordinator, _ = _setup(
-        ent.runtime, reading=_reading(ent.runtime, co2_extract=650, voc_extract=12, voc_outside=5)
+        ent.runtime,
+        reading=_reading(
+            ent.runtime,
+            co2_extract=42,
+            voc_extract=12,
+            voc_outside=5,
+            co2_extract_ppm=780,
+            voc_extract_ppm=620,
+            voc_outside_ppm=465,
+        ),
     )
     keys = _created_keys(ent, coordinator)
     assert {"P1_1.50.0_hv_co2_extract", "P1_1.50.0_hv_voc_extract"} <= keys
     assert "P1_1.50.0_hv_voc_outside" in keys
+    assert {
+        "P1_1.50.0_hv_co2_extract_ppm",
+        "P1_1.50.0_hv_voc_extract_ppm",
+        "P1_1.50.0_hv_voc_outside_ppm",
+    } <= keys
+
+
+def test_raw_ppm_air_quality_sensors_metadata_and_values(ent):
+    coordinator, circuit = _setup(
+        ent.runtime,
+        cloud_ok=False,
+        reading=_reading(
+            ent.runtime, co2_extract_ppm=780, voc_extract_ppm=620, voc_outside_ppm=465
+        ),
+    )
+    co2 = _sensor(ent, coordinator, circuit, "hv_co2_extract_ppm")
+    voc = _sensor(ent, coordinator, circuit, "hv_voc_extract_ppm")
+    voc_out = _sensor(ent, coordinator, circuit, "hv_voc_outside_ppm")
+
+    assert co2.native_value == 780.0
+    assert co2.entity_description.native_unit_of_measurement == "ppm"
+    assert co2.entity_description.device_class == "carbon_dioxide"
+    assert co2.available is True
+
+    assert voc.native_value == 620.0
+    assert voc.entity_description.native_unit_of_measurement == "ppm"
+    assert voc.entity_description.device_class == "volatile_organic_compounds_parts"
+    assert voc.available is True
+
+    assert voc_out.native_value == 465.0
+    assert voc_out.entity_description.native_unit_of_measurement == "ppm"
+    assert voc_out.entity_description.device_class == "volatile_organic_compounds_parts"
+    assert voc_out.available is True
+
+    for name in _TRANSLATION_FILES:
+        sensors = _translations(name)["entity"]["sensor"]
+        for key in ("hv_co2_extract_ppm", "hv_voc_extract_ppm", "hv_voc_outside_ppm"):
+            assert key in sensors, f"{key} missing in {name}"
 
 
 def test_no_modbus_sensors_without_modbus(ent):

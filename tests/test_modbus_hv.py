@@ -71,6 +71,9 @@ def test_decode_live_values():
         2,
     )
     assert r.co2_extract is None
+    assert r.co2_extract_ppm is None
+    assert r.voc_extract_ppm is None
+    assert r.voc_outside_ppm is None
     assert (r.filter_cleaning_enabled, r.filter_cleaning_interval_weeks) == (True, 14)
     assert r.active_errors == ()
 
@@ -82,6 +85,29 @@ def test_negative_temperature_and_sentinels():
     r = modbus_hv.decode_hv(block, None, None)
     assert r.outside_temperature == -1.1 and r.exhaust_temperature is None
     assert r.maintenance_enabled is None and r.active_errors is None
+    assert (r.co2_extract_ppm, r.voc_extract_ppm, r.voc_outside_ppm) == (None, None, None)
+
+
+def test_decode_raw_air_quality_ppm_and_sentinels():
+    maint = list(LIVE_MAINT)
+    maint[6:10] = [42, 780, 620, 465]
+    r = modbus_hv.decode_hv(LIVE_BLOCK, maint, None)
+    assert r.co2_extract == 42
+    assert (r.co2_extract_ppm, r.voc_extract_ppm, r.voc_outside_ppm) == (780, 620, 465)
+
+    # 0 (observed unfitted value) and type sentinels all decode to None.
+    for raw_u16 in (0, 0xFFFF):
+        maint = list(LIVE_MAINT)
+        maint[7] = raw_u16
+        maint[8] = raw_u16
+        r = modbus_hv.decode_hv(LIVE_BLOCK, maint, None)
+        assert r.co2_extract_ppm is None and r.voc_extract_ppm is None
+
+    for raw_s16 in (0, 0x7FFF, 0x8000, 0xFFFF):
+        maint = list(LIVE_MAINT)
+        maint[9] = raw_s16
+        r = modbus_hv.decode_hv(LIVE_BLOCK, maint, None)
+        assert r.voc_outside_ppm is None
 
 
 def test_unknown_program_and_state_values_decode_to_none():

@@ -378,6 +378,15 @@
       "hv_voc_outside": {
         "name": "VOC Aussenluft"
       },
+      "hv_co2_extract_ppm": {
+        "name": "CO₂ Abluft (ppm)"
+      },
+      "hv_voc_extract_ppm": {
+        "name": "VOC Abluft (ppm)"
+      },
+      "hv_voc_outside_ppm": {
+        "name": "VOC Aussenluft (ppm)"
+      },
       "hv_exhaust_fan_target": {
         "name": "Sollwert Abluftventilator"
       },
