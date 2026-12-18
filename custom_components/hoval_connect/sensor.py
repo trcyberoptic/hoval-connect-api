@@ -14,7 +14,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    CONCENTRATION_PARTS_PER_MILLION,
     PERCENTAGE,
     EntityCategory,
     UnitOfEnergy,
@@ -52,6 +51,15 @@ from .coordinator import (
     circuit_value_available,
 )
 from .modbus_hv import HV_CONTROL_STATES, HvModbusReading
+
+try:
+    # HA 2026.8 deprecates CONCENTRATION_PARTS_PER_MILLION (removal in 2027.8)
+    # and logs a warning when it is imported; HA before 2026.7 has no UnitOfRatio.
+    from homeassistant.const import UnitOfRatio
+
+    _PPM = UnitOfRatio.PARTS_PER_MILLION
+except ImportError:
+    from homeassistant.const import CONCENTRATION_PARTS_PER_MILLION as _PPM
 
 
 def _no_cloud_value(_circuit: HovalCircuitData) -> None:
@@ -299,8 +307,8 @@ CIRCUIT_SENSOR_DESCRIPTIONS: tuple[HovalSensorEntityDescription, ...] = (
     HovalSensorEntityDescription(
         key="hv_co2_extract_ppm",
         translation_key="hv_co2_extract_ppm",
-        device_class=SensorDeviceClass.CARBON_DIOXIDE,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        device_class=SensorDeviceClass.CO2,
+        native_unit_of_measurement=_PPM,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:molecule-co2",
         circuit_types=frozenset({CIRCUIT_TYPE_HV}),
@@ -311,7 +319,7 @@ CIRCUIT_SENSOR_DESCRIPTIONS: tuple[HovalSensorEntityDescription, ...] = (
         key="hv_voc_extract_ppm",
         translation_key="hv_voc_extract_ppm",
         device_class=SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        native_unit_of_measurement=_PPM,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:air-filter",
         circuit_types=frozenset({CIRCUIT_TYPE_HV}),
@@ -322,7 +330,7 @@ CIRCUIT_SENSOR_DESCRIPTIONS: tuple[HovalSensorEntityDescription, ...] = (
         key="hv_voc_outside_ppm",
         translation_key="hv_voc_outside_ppm",
         device_class=SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        native_unit_of_measurement=_PPM,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:weather-windy",
         circuit_types=frozenset({CIRCUIT_TYPE_HV}),

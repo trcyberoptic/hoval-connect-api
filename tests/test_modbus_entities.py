@@ -31,7 +31,6 @@ class _CoordinatorEntity:
 class _Device(StrEnum):
     ENUM = "enum"
     CO2 = "carbon_dioxide"
-    CARBON_DIOXIDE = "carbon_dioxide"
     VOLATILE_ORGANIC_COMPOUNDS_PARTS = "volatile_organic_compounds_parts"
     HUMIDITY = "humidity"
     TEMPERATURE = "temperature"

@@ -515,3 +515,127 @@ class TestReleaseNotes:
             "make_latest: ${{ contains(steps.version.outputs.version, '-') && 'false' || 'true' }}"
             in wf
         )
+
+
+class TestDeviceClassesExistInHomeAssistant:
+    """v2.1.0 shipped `SensorDeviceClass.CARBON_DIOXIDE` (the member is `CO2`;
+    `carbon_dioxide` is only its value). The attribute is read when sensor.py is
+    imported, so every entry failed setup (#32). The test stub had copied the
+    wrong name, so the runtime tests passed.
+
+    The names below are the members present in BOTH Home Assistant 2024.11.0
+    (the minimum in hacs.json) and 2026.12.2, taken from
+    homeassistant/components/sensor/const.py and binary_sensor/{__init__,const}.py.
+    Extend them only from Home Assistant's own source, never from a test stub.
+    """
+
+    _SENSOR = frozenset(
+        {
+            "APPARENT_POWER",
+            "AQI",
+            "ATMOSPHERIC_PRESSURE",
+            "BATTERY",
+            "CO",
+            "CO2",
+            "CONDUCTIVITY",
+            "CURRENT",
+            "DATA_RATE",
+            "DATA_SIZE",
+            "DATE",
+            "DISTANCE",
+            "DURATION",
+            "ENERGY",
+            "ENERGY_STORAGE",
+            "ENUM",
+            "FREQUENCY",
+            "GAS",
+            "HUMIDITY",
+            "ILLUMINANCE",
+            "IRRADIANCE",
+            "MOISTURE",
+            "MONETARY",
+            "NITROGEN_DIOXIDE",
+            "NITROGEN_MONOXIDE",
+            "NITROUS_OXIDE",
+            "OZONE",
+            "PH",
+            "PM1",
+            "PM10",
+            "PM25",
+            "POWER",
+            "POWER_FACTOR",
+            "PRECIPITATION",
+            "PRECIPITATION_INTENSITY",
+            "PRESSURE",
+            "REACTIVE_POWER",
+            "SIGNAL_STRENGTH",
+            "SOUND_PRESSURE",
+            "SPEED",
+            "SULPHUR_DIOXIDE",
+            "TEMPERATURE",
+            "TIMESTAMP",
+            "VOLATILE_ORGANIC_COMPOUNDS",
+            "VOLATILE_ORGANIC_COMPOUNDS_PARTS",
+            "VOLTAGE",
+            "VOLUME",
+            "VOLUME_FLOW_RATE",
+            "VOLUME_STORAGE",
+            "WATER",
+            "WEIGHT",
+            "WIND_SPEED",
+        }
+    )
+    _BINARY = frozenset(
+        {
+            "BATTERY",
+            "BATTERY_CHARGING",
+            "CO",
+            "COLD",
+            "CONNECTIVITY",
+            "DOOR",
+            "GARAGE_DOOR",
+            "GAS",
+            "HEAT",
+            "LIGHT",
+            "LOCK",
+            "MOISTURE",
+            "MOTION",
+            "MOVING",
+            "OCCUPANCY",
+            "OPENING",
+            "PLUG",
+            "POWER",
+            "PRESENCE",
+            "PROBLEM",
+            "RUNNING",
+            "SAFETY",
+            "SMOKE",
+            "SOUND",
+            "TAMPER",
+            "UPDATE",
+            "VIBRATION",
+            "WINDOW",
+        }
+    )
+
+    def _used(self, cls: str) -> dict[str, set[str]]:
+        import re
+
+        pattern = re.compile(rf"\b{cls}\.([A-Za-z0-9_]+)")
+        used: dict[str, set[str]] = {}
+        for path in sorted(_BASE.glob("*.py")):
+            for name in pattern.findall(path.read_text(encoding="utf-8")):
+                used.setdefault(name, set()).add(path.name)
+        return used
+
+    def test_sensor_device_classes(self):
+        used = self._used("SensorDeviceClass")
+        assert "CO2" in used  # guard against the regex silently matching nothing
+        unknown = {name: files for name, files in used.items() if name not in self._SENSOR}
+        assert not unknown, unknown
+
+    def test_binary_sensor_device_classes(self):
+        used = self._used("BinarySensorDeviceClass")
+        assert "PROBLEM" in used
+        unknown = {name: files for name, files in used.items() if name not in self._BINARY}
+        assert not unknown, unknown
