@@ -5,6 +5,32 @@ All notable changes to this integration are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The text of a release's section is also the body of its
 GitHub release (see `.github/workflows/release.yml`).
 
+## [2.1.1] - 2026-12-18
+
+### How to update
+
+Install the update under **Settings > Updates**, then **restart Home Assistant completely**. If 2.1.0
+failed to set up, the entry and all its entities come back after the restart; nothing else is
+needed. Towards Hoval's cloud the integration still identifies as `hoval-connect-api/1.1.0`
+([#24](https://github.com/trcyberoptic/hoval-connect-api/issues/24)), and polls the cloud exactly as
+2.1.0 does.
+
+**Kurz auf Deutsch:** 2.1.0 startete bei niemandem. Update unter **Einstellungen > Updates**
+installieren und Home Assistant komplett neu starten, danach ist alles wieder da.
+
+### Fixed
+
+- **2.1.0 failed to set up on every installation**
+  ([#32](https://github.com/trcyberoptic/hoval-connect-api/issues/32)), with or without Modbus. The
+  new CO₂ ppm sensor used a device class that Home Assistant does not have (`CARBON_DIOXIDE` instead
+  of `CO2`). Home Assistant reads it when it loads the sensor platform, so the whole entry stopped
+  with `AttributeError: type object 'SensorDeviceClass' has no attribute 'CARBON_DIOXIDE'` and every
+  entity was unavailable. A new test checks each device class the integration uses against the names
+  Home Assistant 2024.11 and 2026.12 both provide.
+- **No deprecation warning for the ppm unit on Home Assistant 2026.8 and later.** The ppm sensors take
+  their unit from `UnitOfRatio` where Home Assistant has it (2026.7 and later), and the old constant
+  on earlier versions.
+
 ## [2.1.0] - 2026-12-17
 
 ### How to update
@@ -168,6 +194,7 @@ Modbus mode keeps the ventilation working.
 
 Releases before 2.0.0 are listed on [GitHub Releases](https://github.com/trcyberoptic/hoval-connect-api/releases).
 
+[2.1.1]: https://github.com/trcyberoptic/hoval-connect-api/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/trcyberoptic/hoval-connect-api/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/trcyberoptic/hoval-connect-api/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/trcyberoptic/hoval-connect-api/compare/v1.1.0...v2.0.0
