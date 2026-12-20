@@ -5,6 +5,32 @@ All notable changes to this integration are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The text of a release's section is also the body of its
 GitHub release (see `.github/workflows/release.yml`).
 
+## [2.1.2] - 2026-12-20
+
+### How to update
+
+Install the update under **Settings > Updates**, then **restart Home Assistant completely**. Nothing
+else changes. Towards Hoval's cloud the integration still identifies as `hoval-connect-api/1.1.0`
+([#24](https://github.com/trcyberoptic/hoval-connect-api/issues/24)), and polls the cloud on the
+same schedule as 2.1.1.
+
+**Kurz auf Deutsch:** Update unter **Einstellungen > Updates** installieren und Home Assistant
+komplett neu starten. Sonst ändert sich nichts.
+
+### Fixed
+
+- **An early-expired ID token during the plant access token fetch no longer suspends cloud polling
+  or prompts for re-authentication.** When `GET /v1/plants/{id}/settings` returned `HTTP 401` on a
+  cached ID token, the client treated the token rejection like a rejected login, stopped cloud
+  updates in hybrid mode and started a re-authentication flow even though the stored credentials
+  were still valid. It now refreshes the ID token at the login server and retries the plant token
+  fetch once, matching the data-endpoint `401` path.
+- **No `DeviceInfo` deprecation warnings on Home Assistant 2026.12 and later.** Home Assistant
+  2026.12 turned `DeviceInfo` from a `TypedDict` into a dataclass and deprecates reading
+  `__required_keys__`/`__optional_keys__` and assigning `info["via_device_id"]` (removed in
+  2027.12). Field detection now uses `dataclasses.fields()` when `DeviceInfo` is a dataclass, and
+  circuit device links are passed directly to the `DeviceInfo(...)` constructor.
+
 ## [2.1.1] - 2026-12-18
 
 ### How to update
