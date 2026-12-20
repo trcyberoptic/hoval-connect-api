@@ -1139,7 +1139,7 @@ class TestPlantAccessTokenHardening:
 
     @pytest.mark.asyncio
     async def test_401_drops_the_id_token(self):
-        """The ID token we just sent was rejected — replaying it only fails again."""
+        """A freshly minted ID token that is rejected is dropped and not retried."""
         session = _make_session()
         session.post = MagicMock(return_value=_make_response(200, {"id_token": "token"}))
         session.get = MagicMock(return_value=_make_response(401))
@@ -1149,8 +1149,88 @@ class TestPlantAccessTokenHardening:
             await api._get_plant_access_token("plant-1")
 
         assert api._id_token is None
-        # A rejection is permanent; it must not burn the retry budget.
+        # A rejection of a fresh token is permanent; it must not burn the retry budget.
         assert session.get.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_401_with_cached_id_token_refreshes_and_retries_once(self, caplog):
+        """A cached ID token expiring early on the server must refresh, not trigger reauth."""
+        session = _make_session()
+        session.post = MagicMock(
+            side_effect=[
+                _make_response(200, {"id_token": "stale-token"}),
+                _make_response(200, {"id_token": "fresh-token"}),
+            ]
+        )
+        session.get = MagicMock(
+            side_effect=[
+                _make_response(401),
+                _make_response(200, {"token": "pat-fresh"}),
+            ]
+        )
+
+        api = HovalConnectApi(session, "test@example.com", "pass")
+        await api._get_id_token()
+
+        with caplog.at_level(logging.WARNING):
+            assert await api._get_plant_access_token("plant-1") == "pat-fresh"
+
+        assert session.post.call_count == 2
+        assert session.get.call_count == 2
+        assert (
+            session.get.call_args_list[1].kwargs["headers"]["Authorization"] == "Bearer fresh-token"
+        )
+        assert not caplog.records
+
+    @pytest.mark.asyncio
+    async def test_401_twice_after_cached_id_token_refresh_raises_auth_error(self, caplog):
+        """If the refreshed ID token is also rejected with 401, stop and raise HovalAuthError."""
+        session = _make_session()
+        session.post = MagicMock(
+            side_effect=[
+                _make_response(200, {"id_token": "stale-token"}),
+                _make_response(200, {"id_token": "fresh-token"}),
+            ]
+        )
+        session.get = MagicMock(side_effect=[_make_response(401), _make_response(401)])
+
+        api = HovalConnectApi(session, "test@example.com", "pass")
+        await api._get_id_token()
+
+        with (
+            caplog.at_level(logging.WARNING),
+            pytest.raises(HovalAuthError, match="ID token rejected"),
+        ):
+            await api._get_plant_access_token("plant-1")
+
+        assert api._id_token is None
+        assert session.post.call_count == 2
+        assert session.get.call_count == 2
+        assert "plant token fetch rejected (HTTP 401)" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_headers_uses_refreshed_id_token_after_pat_401(self):
+        """_headers must not put the stale ID token into Authorization when PAT refreshed it."""
+        session = _make_session()
+        session.post = MagicMock(
+            side_effect=[
+                _make_response(200, {"id_token": "stale-token"}),
+                _make_response(200, {"id_token": "fresh-token"}),
+            ]
+        )
+        session.get = MagicMock(
+            side_effect=[
+                _make_response(401),
+                _make_response(200, {"token": "pat-fresh"}),
+            ]
+        )
+
+        api = HovalConnectApi(session, "test@example.com", "pass")
+        await api._get_id_token()
+        headers = await api._headers("plant-1")
+
+        assert headers["Authorization"] == "Bearer fresh-token"
+        assert headers["X-Plant-Access-Token"] == "pat-fresh"
 
     @pytest.mark.asyncio
     async def test_missing_token_field_raises_api_error(self):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import TypedDict
@@ -61,6 +62,26 @@ class _ModernDeviceInfo(TypedDict, total=False):
     via_device_id: str
 
 
+class _ForbidTypedDictKeysMeta(type):
+    """Simulate HA 2026.12+ (warns) / 2027.12+ (removed) on TypedDict key attributes."""
+
+    def __getattribute__(cls, name: str):
+        if name in {"__required_keys__", "__optional_keys__"}:
+            raise AssertionError(f"DeviceInfo.{name} is deprecated in HA 2026.12")
+        return super().__getattribute__(name)
+
+
+@dataclass
+class _DataclassDeviceInfo(metaclass=_ForbidTypedDictKeysMeta):
+    """DeviceInfo as of Home Assistant 2026.12: a dataclass without item assignment."""
+
+    identifiers: set[tuple[str, str]] | None = None
+    name: str | None = None
+    manufacturer: str | None = None
+    model: str | None = None
+    via_device_id: str | None = None
+
+
 @pytest.fixture
 def runtime(monkeypatch):
     packages = set()
@@ -115,7 +136,10 @@ def runtime(monkeypatch):
         errors.ServiceValidationError = type("ServiceValidationError", (Exception,), {})
         sys.modules["homeassistant.helpers.config_validation"].entity_ids = list
         device_registry = sys.modules["homeassistant.helpers.device_registry"]
-        device_registry.DeviceInfo = _ModernDeviceInfo if modern else dict
+        if modern == "dataclass":
+            device_registry.DeviceInfo = _DataclassDeviceInfo
+        else:
+            device_registry.DeviceInfo = _ModernDeviceInfo if modern else dict
         device_registry.async_get = lambda hass: SimpleNamespace(
             async_get_or_create=MagicMock(), async_get_device=lambda identifiers: None
         )
@@ -325,9 +349,9 @@ async def test_reset_service_defers_and_binds_each_target_command(runtime):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("modern", [False, True])
+@pytest.mark.parametrize("modern", [False, True, "dataclass"])
 async def test_circuit_devices_link_to_their_plant_device(runtime, modern):
-    """HA 2026.8 added via_device_id; the via_device tuple breaks in 2027.8."""
+    """HA 2026.8 added via_device_id; HA 2026.12 made DeviceInfo a dataclass."""
     ctx = runtime(modern)
     plant = SimpleNamespace(name="Plant")
     ctx.component.HovalDataCoordinator = lambda *args, **kwargs: SimpleNamespace(
@@ -346,16 +370,20 @@ async def test_circuit_devices_link_to_their_plant_device(runtime, modern):
 
     circuit = SimpleNamespace(circuit_type="HV", path="520.50.0", name="Ventilation")
     info = ctx.component.circuit_device_info(coordinator, "P1", circuit)
-    if modern:
+    orphan = ctx.component.circuit_device_info(coordinator, "P2", circuit)
+    if modern == "dataclass":
+        assert isinstance(info, _DataclassDeviceInfo)
+        assert info.via_device_id == "device-P1"
+        assert orphan.via_device_id is None
+    elif modern:
         assert info["via_device_id"] == "device-P1"
         assert "via_device" not in info
+        # A plant without a registered device gets no parent link rather than a bad one.
+        assert "via_device_id" not in orphan
     else:
         assert info["via_device"] == ("hoval_connect", "P1")
         assert "via_device_id" not in info
-
-    # A plant without a registered device gets no parent link rather than a bad one.
-    orphan = ctx.component.circuit_device_info(coordinator, "P2", circuit)
-    assert "via_device_id" not in orphan
+        assert orphan["via_device"] == ("hoval_connect", "P2")
 
 
 _MODBUS_OPTIONS = {"modbus_host": "192.0.2.10", "modbus_scan_interval": 30}

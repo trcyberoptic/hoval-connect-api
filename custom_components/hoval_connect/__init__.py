@@ -91,17 +91,21 @@ def circuit_device_info(
 ) -> DeviceInfo:
     """Build DeviceInfo for a circuit device, linked to its plant device."""
     model = CIRCUIT_TYPE_NAMES.get(circuit_data.circuit_type, circuit_data.circuit_type)
-    info = DeviceInfo(
+    # Pass the parent link to the constructor rather than assigning info[...]:
+    # from HA 2026.12 DeviceInfo is a dataclass and item assignment is deprecated
+    # (removed in 2027.12), while keyword arguments work for both TypedDict and dataclass.
+    parent_link: dict[str, Any] = {}
+    if not DEVICE_INFO_HAS_VIA_DEVICE_ID:
+        parent_link["via_device"] = (DOMAIN, plant_id)
+    elif (plant_device_id := coordinator.plant_device_ids.get(plant_id)) is not None:
+        parent_link["via_device_id"] = plant_device_id
+    return DeviceInfo(
         identifiers={(DOMAIN, f"{plant_id}_{circuit_data.path}")},
         name=f"Hoval {circuit_data.name}",
         manufacturer="Hoval",
         model=model,
+        **parent_link,
     )
-    if not DEVICE_INFO_HAS_VIA_DEVICE_ID:
-        info["via_device"] = (DOMAIN, plant_id)
-    elif (plant_device_id := coordinator.plant_device_ids.get(plant_id)) is not None:
-        info["via_device_id"] = plant_device_id
-    return info
 
 
 def _apply_intervals(coordinator: HovalDataCoordinator, entry: HovalConnectConfigEntry) -> None:

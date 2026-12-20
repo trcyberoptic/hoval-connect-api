@@ -209,6 +209,7 @@ class HovalConnectApi:
         *,
         auth_statuses: tuple[int, ...],
         auth_message: str,
+        warn_on_auth: bool = True,
     ) -> Any:
         """Run a token-endpoint request, retrying transient failures like `_request`.
 
@@ -231,7 +232,8 @@ class HovalConnectApi:
             try:
                 async with make_request() as resp:
                     if resp.status in auth_statuses:
-                        _LOGGER.warning("%s rejected (HTTP %s)", description, resp.status)
+                        if warn_on_auth:
+                            _LOGGER.warning("%s rejected (HTTP %s)", description, resp.status)
                         raise HovalAuthError(f"{auth_message} (HTTP {resp.status})")
                     if _is_retryable_status(resp.status) and attempt < _MAX_RETRIES - 1:
                         delay = _RETRY_BASE_DELAY * (2**attempt)
@@ -353,26 +355,39 @@ class HovalConnectApi:
             if cached and time.time() < cached[1]:
                 return cached[0]
 
-            id_token = await self._get_id_token()
-            try:
-                data = await self._fetch_json_with_retry(
-                    "plant token fetch",
-                    lambda: self._session.get(
-                        f"{BASE_URL}/v1/plants/{plant_id}/settings",
-                        headers={
-                            "Authorization": f"Bearer {id_token}",
-                            "User-Agent": USER_AGENT,
-                        },
-                        timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
-                    ),
-                    auth_statuses=(401,),
-                    auth_message="ID token rejected",
-                )
-            except HovalAuthError:
-                # The ID token we just sent is dead; drop it so the next call
-                # re-logs in instead of replaying the rejected token.
-                self._id_token = None
-                raise
+            # If we already hold a cached ID token, it may have expired early on
+            # the server while still inside our local ID_TOKEN_TTL. Refresh it at
+            # the IDP and retry once before raising HovalAuthError — otherwise a
+            # stale cached ID token masquerades as rejected credentials, suspends
+            # hybrid cloud polling and starts re-authentication (seen 2026-12-13).
+            had_cached_token = bool(self._id_token and time.time() < self._id_token_exp)
+            for can_refresh in (True, False) if had_cached_token else (False,):
+                id_token = await self._get_id_token()
+                try:
+                    data = await self._fetch_json_with_retry(
+                        "plant token fetch",
+                        lambda _tok=id_token: self._session.get(
+                            f"{BASE_URL}/v1/plants/{plant_id}/settings",
+                            headers={
+                                "Authorization": f"Bearer {_tok}",
+                                "User-Agent": USER_AGENT,
+                            },
+                            timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+                        ),
+                        auth_statuses=(401,),
+                        auth_message="ID token rejected",
+                        warn_on_auth=not can_refresh,
+                    )
+                    break
+                except HovalAuthError:
+                    # The ID token we just sent is dead; drop it so we never
+                    # replay the rejected token.
+                    self._id_token = None
+                    if not can_refresh:
+                        raise
+                    _LOGGER.debug(
+                        "Cached ID token rejected on plant token fetch, refreshing and retrying"
+                    )
 
             # `data["token"]` used to raise KeyError straight through the
             # coordinator's HovalApiError handler and land as "Unexpected
@@ -398,10 +413,15 @@ class HovalConnectApi:
         HA's shared session (and with it HA's connector, SSL context and
         cleanup). See USER_AGENT in const.py for why it matters here.
         """
+        pat: str | None = None
+        if plant_id:
+            # Fetch the PAT before reading the ID token for Authorization: if a
+            # cached ID token was rejected on the PAT fetch, it refreshes
+            # self._id_token so the request goes out with the new Bearer token.
+            pat = await self._get_plant_access_token(plant_id)
         id_token = await self._get_id_token()
         headers = {"Authorization": f"Bearer {id_token}", "User-Agent": USER_AGENT}
-        if plant_id:
-            pat = await self._get_plant_access_token(plant_id)
+        if pat is not None:
             headers["X-Plant-Access-Token"] = pat
         return headers
 
