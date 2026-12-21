@@ -106,8 +106,12 @@ MODBUS_BACKED_KEYS = frozenset(
         "hv_maintenance_weeks_remaining",
         "hv_filter_cleaning_interval",
         "hv_active_error",
+        "pre_filter_cleaning_due",
     }
 )
+# Code of the HomeVent message "Vorfilterreinigung", the same in the cloud's plant
+# events and in the Modbus error entries (read live on 2026-12-21, issue #31).
+PRE_FILTER_CLEANING_CODE = 511
 DEFAULT_MODBUS_PORT = 502
 DEFAULT_MODBUS_UNIT_ID = 1
 DEFAULT_MODBUS_SCAN_INTERVAL = 30

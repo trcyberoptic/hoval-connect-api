@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import HovalConnectConfigEntry, circuit_device_info, plant_device_info
-from .const import CIRCUIT_TYPE_HV
+from .const import CIRCUIT_TYPE_HV, PRE_FILTER_CLEANING_CODE
 from .coordinator import (
     SIGNAL_NEW_CIRCUITS,
     HovalCircuitData,
@@ -52,6 +52,10 @@ async def async_setup_entry(
                 if circuit.circuit_type == CIRCUIT_TYPE_HV and uid_aq not in known:
                     known.add(uid_aq)
                     entities.append(HovalAirQualityGuided(coordinator, plant_id, path, circuit))
+                uid_pf = f"{plant_id}_{path}_pre_filter_cleaning_due"
+                if circuit.circuit_type == CIRCUIT_TYPE_HV and uid_pf not in known:
+                    known.add(uid_pf)
+                    entities.append(HovalPreFilterCleaningDue(coordinator, plant_id, path, circuit))
         if entities:
             async_add_entities(entities)
 
@@ -236,3 +240,66 @@ class HovalAirQualityGuided(CoordinatorEntity[HovalDataCoordinator], BinarySenso
         """Return true while air quality guides the ventilation."""
         circuit = self._circuit
         return None if circuit is None else circuit.is_air_quality_guided
+
+
+class HovalPreFilterCleaningDue(CoordinatorEntity[HovalDataCoordinator], BinarySensorEntity):
+    """Whether the unit shows its pre-filter cleaning reminder (HV only, issue #31).
+
+    A Modbus-served circuit reads the unit's active error codes, which clear
+    within minutes of the acknowledge; any other circuit uses the cloud's open
+    plant events.
+
+    ponytail: cloud events are matched on the code alone, so with several HV
+    units in one plant all of them show due. Match on `sourcePath` once its
+    format is known.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "pre_filter_cleaning_due"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_icon = "mdi:air-filter"
+
+    def __init__(
+        self,
+        coordinator: HovalDataCoordinator,
+        plant_id: str,
+        circuit_path: str,
+        circuit_data: HovalCircuitData,
+    ) -> None:
+        """Initialize the binary sensor."""
+        super().__init__(coordinator)
+        self._plant_id = plant_id
+        self._circuit_path = circuit_path
+        self._attr_unique_id = f"{plant_id}_{circuit_path}_pre_filter_cleaning_due"
+        self._attr_device_info = circuit_device_info(coordinator, plant_id, circuit_data)
+
+    @property
+    def _circuit(self) -> HovalCircuitData | None:
+        plant = self.coordinator.data.plants.get(self._plant_id)
+        if plant is None:
+            return None
+        return plant.circuits.get(self._circuit_path)
+
+    @property
+    def available(self) -> bool:
+        """Return if entity is available."""
+        return super().available and circuit_value_available(
+            self.coordinator.data, self._circuit, "pre_filter_cleaning_due"
+        )
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return true while the reminder is open; None while its source is unknown."""
+        plant = self.coordinator.data.plants.get(self._plant_id)
+        circuit = self._circuit
+        if plant is None or circuit is None:
+            return None
+        if circuit.modbus is not None:
+            errors = circuit.modbus.active_errors
+            return None if errors is None else PRE_FILTER_CLEANING_CODE in errors
+        if not plant.events_known:
+            return None
+        return any(
+            event is not None and event.is_active and event.code == PRE_FILTER_CLEANING_CODE
+            for event in (*plant.events, plant.latest_event)
+        )

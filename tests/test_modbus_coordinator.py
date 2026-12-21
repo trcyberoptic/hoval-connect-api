@@ -248,7 +248,7 @@ def test_module_exports(runtime):
     assert {"hv_co2_extract_ppm", "hv_voc_extract_ppm", "hv_voc_outside_ppm"} <= (
         runtime.const.MODBUS_BACKED_KEYS
     )
-    assert len(runtime.const.MODBUS_BACKED_KEYS) == 21
+    assert len(runtime.const.MODBUS_BACKED_KEYS) == 22
 
 
 # --- Hybrid mode (cloud account + Modbus gateway) ---------------------------

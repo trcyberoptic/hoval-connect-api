@@ -172,6 +172,7 @@ class TestNoRawDatapoints:
                 entity["sensor"]
             ), f
             assert "air_quality_guided" in entity["binary_sensor"], f
+            assert "pre_filter_cleaning_due" in entity["binary_sensor"], f
 
 
 class TestRetryCoversNonStandardStatuses:

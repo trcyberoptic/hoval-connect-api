@@ -98,6 +98,7 @@ Plants and circuits are discovered automatically from your account.
 - Online/offline (per plant, connectivity class)
 - Error status (per plant, problem class — on for an active `blocking`, `locking` or `warning` event, or when any circuit reports `hasError`)
 - Air quality guided (per HV circuit, v1.1.0) — on while air quality guides the ventilation (`airQuality.isAirQualityGuided` on the circuit)
+- Pre-filter cleaning due (per HV circuit, problem class, v2.2.0) — on while the unit shows its pre-filter cleaning reminder (Hoval code 511, "Vorfilterreinigung"). Works with the cloud alone, where it follows the 15-minute poll. *Error* also turns on for this reminder, because Hoval's cloud reports it as a `blocking` event.
 - Temporary change (per circuit, running class, v1.0.2) — on while a boost/override is active, with the target `value`, the cloud's `type` label and the `end` time as attributes. The cloud tracks this itself, so an automation that starts a boost no longer has to remember that it did.
 
 **Diagnostics:**
@@ -242,7 +243,7 @@ briefly releases its own connection so the check can reach the gateway.
 |---|---|---|
 | Live values: air volume, humidity, target humidity, exhaust and outside temperature | Modbus, every poll | Modbus, every poll |
 | Control status, operating selection, air-quality control, CO₂/VOC in % (the sensors removed in v1.1.0, **back under their old entity IDs**) plus raw CO₂/VOC in ppm (only where a sensor is fitted; read every 5 minutes with the maintenance block) | Modbus | Modbus |
-| Exhaust fan target, weeks until maintenance, filter-cleaning interval, active error code | Modbus | Modbus |
+| Exhaust fan target, weeks until maintenance, filter-cleaning interval, active error code, *Pre-filter cleaning due* | Modbus | Modbus |
 | *Gateway clock offset* (diagnostic, plant level): how many seconds the gateway's clock differs from Home Assistant's, with the gateway time as attribute. Read every 5 minutes; only created if the gateway has the datapoint | Modbus | Modbus |
 | Program select, fan on/off | written over Modbus | written over Modbus |
 | Number entities: constant and eco modulation (15–100 %), target humidity (30–65 %) | Modbus | Modbus |
@@ -275,7 +276,7 @@ nothing. Press a button only when the panel shows the matching message, then **c
 maintenance* sensor**: the integration re-reads the unit's maintenance values right after the press
 and writes the comparison to the Home Assistant log (counter reset from X to Y weeks, or a warning
 that the counter did not change). For *Acknowledge filter cleaning* there is no countdown datapoint,
-so the result cannot be verified over Modbus; check the panel.
+so check the panel, or whether *Pre-filter cleaning due* and *Active error code* clear.
 
 #### If the cloud is unavailable
 

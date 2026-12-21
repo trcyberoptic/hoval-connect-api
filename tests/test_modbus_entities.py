@@ -459,7 +459,12 @@ def test_local_entry_creates_only_modbus_backed_circuit_entities(ent):
     assert sensor_keys
     assert sensor_keys <= MODBUS_BACKED_KEYS
     binary_ids = _run_binary_setup(ent, coordinator)
-    assert binary_ids == {"P1_online", "P1_error", "P1_1.50.0_air_quality_guided"}
+    assert binary_ids == {
+        "P1_online",
+        "P1_error",
+        "P1_1.50.0_air_quality_guided",
+        "P1_1.50.0_pre_filter_cleaning_due",
+    }
 
 
 def test_cloud_entry_still_creates_cloud_circuit_entities(ent):
@@ -777,3 +782,81 @@ def test_gateway_clock_sensor_in_local_entry_but_not_without_modbus(ent):
     cloud_only, _ = _setup(ent.runtime)
     _with_clock(cloud_only)
     assert "P1_gateway_clock_offset" not in _created_keys(ent, cloud_only)
+
+
+# --- Pre-filter cleaning due (issue #31) ---------------------------------------
+
+
+def _pre_filter(ent, coordinator, circuit, *, events=(), latest=None, known=True):
+    plant = coordinator.data.plants["P1"]
+    plant.events = list(events)
+    plant.latest_event = latest
+    plant.events_known = known
+    return ent.binary_sensor.HovalPreFilterCleaningDue(coordinator, "P1", "1.50.0", circuit)
+
+
+def _event(ent, code, resolved=None):
+    # As the cloud reported it on 2026-12-20 (type "blocking", code 511).
+    return ent.runtime.coordinator.HovalEventData(
+        event_type="blocking",
+        description="Vorfilterreinigung",
+        time_occurred="2026-12-20T22:58:26.702Z",
+        time_resolved=resolved,
+        code=code,
+    )
+
+
+def test_pre_filter_due_from_open_cloud_event(ent):
+    coordinator, circuit = _setup(ent.runtime)
+    sensor = _pre_filter(ent, coordinator, circuit, events=[_event(ent, 505), _event(ent, 511)])
+    assert sensor.available is True
+    assert sensor.is_on is True
+
+
+def test_pre_filter_due_when_only_the_latest_event_endpoint_reports_it(ent):
+    coordinator, circuit = _setup(ent.runtime)
+    assert _pre_filter(ent, coordinator, circuit, latest=_event(ent, 511)).is_on is True
+
+
+def test_pre_filter_not_due_for_acknowledged_or_other_events(ent):
+    coordinator, circuit = _setup(ent.runtime)
+    events = [_event(ent, 511, resolved="2026-12-21T10:00:00Z"), _event(ent, 505)]
+    assert _pre_filter(ent, coordinator, circuit, events=events).is_on is False
+
+
+def test_pre_filter_unknown_while_the_cloud_never_delivered_events(ent):
+    coordinator, circuit = _setup(ent.runtime)
+    assert _pre_filter(ent, coordinator, circuit, known=False).is_on is None
+
+
+def test_pre_filter_due_over_modbus_while_cloud_down(ent):
+    reading = _reading(ent.runtime, active_errors=(505, 511))
+    coordinator, circuit = _setup(ent.runtime, cloud_ok=False, reading=reading)
+    sensor = _pre_filter(ent, coordinator, circuit, known=False)
+    assert sensor.available is True
+    assert sensor.is_on is True
+
+
+def test_pre_filter_modbus_wins_over_a_cloud_event_not_yet_resolved(ent):
+    """The cloud is polled every 15 minutes; an acknowledge must show at once."""
+    coordinator, circuit = _setup(ent.runtime, reading=_reading(ent.runtime))
+    assert _pre_filter(ent, coordinator, circuit, events=[_event(ent, 511)]).is_on is False
+
+
+def test_pre_filter_unknown_until_modbus_errors_are_read(ent):
+    reading = _reading(ent.runtime, active_errors=None)
+    coordinator, circuit = _setup(ent.runtime, reading=reading)
+    assert _pre_filter(ent, coordinator, circuit).is_on is None
+
+
+def test_pre_filter_unavailable_while_the_gateway_fails(ent):
+    coordinator, circuit = _setup(ent.runtime)
+    ent.runtime.coordinator.apply_modbus_reading(circuit, None)
+    assert _pre_filter(ent, coordinator, circuit).available is False
+
+
+def test_pre_filter_created_for_cloud_only_hv_circuits_but_not_for_others(ent):
+    coordinator, circuit = _setup(ent.runtime)
+    assert "P1_1.50.0_pre_filter_cleaning_due" in _run_binary_setup(ent, coordinator)
+    circuit.circuit_type = "HK"
+    assert "P1_1.50.0_pre_filter_cleaning_due" not in _run_binary_setup(ent, coordinator)

@@ -5,6 +5,29 @@ All notable changes to this integration are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The text of a release's section is also the body of its
 GitHub release (see `.github/workflows/release.yml`).
 
+## [2.2.0] - Unreleased
+
+### How to update
+
+Install the update under **Settings > Updates**, then **restart Home Assistant completely**. Towards
+Hoval's cloud the integration still identifies as `hoval-connect-api/1.1.0`
+([#24](https://github.com/trcyberoptic/hoval-connect-api/issues/24)), and polls the cloud on the
+same schedule as 2.1.2.
+
+**Kurz auf Deutsch:** Neu gibt es für HomeVent-Geräte den Binärsensor *Vorfilterreinigung fällig*,
+auch ohne Modbus. Update unter **Einstellungen > Updates** installieren und Home Assistant komplett
+neu starten.
+
+### Added
+
+- **Binary sensor *Pre-filter cleaning due* for HomeVent units**
+  ([#31](https://github.com/trcyberoptic/hoval-connect-api/issues/31)). It is on while the unit shows
+  its pre-filter cleaning reminder (Hoval code 511, "Vorfilterreinigung"), so you can use it for
+  notifications and dashboards. With a local Modbus gateway it reads the unit's active error codes;
+  without one it uses the plant events from Hoval's cloud and follows the 15-minute poll. It shows
+  *unknown* when the cloud has not delivered any event data since the start, instead of a misleading
+  *off*. The *Error* sensor is unchanged and still turns on for this reminder too.
+
 ## [2.1.2] - 2026-12-20
 
 ### How to update

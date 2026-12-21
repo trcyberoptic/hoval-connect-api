@@ -146,6 +146,9 @@
       },
       "air_quality_guided": {
         "name": "Air quality guided"
+      },
+      "pre_filter_cleaning_due": {
+        "name": "Pre-filter cleaning due"
       }
     },
     "sensor": {

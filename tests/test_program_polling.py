@@ -432,3 +432,24 @@ def test_program_cache_deadline_uses_monotonic_time(runtime, wall_jump):
     runtime.clock.advance(runtime.const.PROGRAM_CACHE_TTL.total_seconds())
     _refresh(coordinator, api)
     assert api.program_calls[key] == 2
+
+
+def test_events_known_only_after_the_cloud_delivered_them(runtime):
+    """Without it, a failing events endpoint reads exactly like "no events" (#31)."""
+    coordinator, api = _coordinator(runtime, {("P1", _PATH): [None]})
+    working = api.get_events
+
+    async def failing(plant):
+        raise runtime.api.HovalApiError("HTTP 500", status=500)
+
+    api.get_events = api.get_latest_event = failing
+    assert _refresh(coordinator, api).plants["P1"].events_known is False
+
+    api.get_events = working
+    runtime.clock.advance(3600)
+    assert _refresh(coordinator, api).plants["P1"].events_known is True
+
+    # A later failure reuses the cached list, so the events stay known.
+    api.get_events = failing
+    runtime.clock.advance(3600)
+    assert _refresh(coordinator, api).plants["P1"].events_known is True
