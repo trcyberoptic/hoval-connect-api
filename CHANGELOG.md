@@ -5,7 +5,7 @@ All notable changes to this integration are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The text of a release's section is also the body of its
 GitHub release (see `.github/workflows/release.yml`).
 
-## [2.2.0] - Unreleased
+## [2.2.0] - 2026-12-21
 
 ### How to update
 
