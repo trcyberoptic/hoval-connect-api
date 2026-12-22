@@ -5,7 +5,18 @@ All notable changes to this integration are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The text of a release's section is also the body of its
 GitHub release (see `.github/workflows/release.yml`).
 
-## [2.2.1] - Unreleased
+## [2.2.1] - 2026-12-22
+
+### How to update
+
+Install the update under **Settings > Updates**, then **restart Home Assistant completely**. Towards
+Hoval's cloud the integration still identifies as `hoval-connect-api/1.1.0`
+([#24](https://github.com/trcyberoptic/hoval-connect-api/issues/24)), and polls the cloud on the
+same schedule as 2.2.0.
+
+**Kurz auf Deutsch:** *Fehler* und *Aktive Ereignisse* melden keine Entwarnung mehr, während die
+Anlage offline ist, sondern *unbekannt*. Update unter **Einstellungen > Updates** installieren und
+Home Assistant komplett neu starten.
 
 ### Fixed
 

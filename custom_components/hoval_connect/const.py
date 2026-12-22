@@ -42,7 +42,7 @@ CLIENT_ID = "991b54b2-7e67-47ef-81fe-572e21c59899"
 #
 # The release version. Keep in sync with manifest.json — pinned by a source
 # contract in tests/test_source_contracts.py.
-INTEGRATION_VERSION = "2.2.0"
+INTEGRATION_VERSION = "2.2.1"
 # The version sent in the User-Agent. Hoval's gateway admits clients by this
 # version and has admitted only 1.1.0 (#24); 2.x requests were still refused on
 # 2026-11-23 and 2026-12-15, and Hoval had not answered the request to admit
