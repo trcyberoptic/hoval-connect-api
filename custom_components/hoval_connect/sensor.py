@@ -693,7 +693,7 @@ PLANT_SENSOR_DESCRIPTIONS: tuple[HovalPlantSensorEntityDescription, ...] = (
         translation_key="active_events",
         icon="mdi:alert",
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda p: sum(1 for e in p.events if e.is_active),
+        value_fn=lambda p: sum(1 for e in p.events if e.is_active) if p.events_known else None,
     ),
     HovalPlantSensorEntityDescription(
         key="weather_condition",

@@ -784,6 +784,38 @@ def test_gateway_clock_sensor_in_local_entry_but_not_without_modbus(ent):
     assert "P1_gateway_clock_offset" not in _created_keys(ent, cloud_only)
 
 
+# --- Error and event count without event data ----------------------------------
+
+
+def _error_and_count(ent, coordinator, *, known, has_error=False):
+    plant = coordinator.data.plants["P1"]
+    plant.events_known = known
+    plant.has_error = has_error
+    count = next(d for d in ent.sensor.PLANT_SENSOR_DESCRIPTIONS if d.key == "active_events")
+    return (
+        ent.binary_sensor.HovalPlantError(coordinator, "P1", plant).is_on,
+        ent.sensor.HovalPlantSensor(coordinator, "P1", plant, count).native_value,
+    )
+
+
+def test_error_and_event_count_unknown_without_event_data(ent):
+    """No event data must not read as "no error" (found while checking #31)."""
+    coordinator, _ = _setup(ent.runtime)
+    assert _error_and_count(ent, coordinator, known=False) == (None, None)
+    assert _error_and_count(ent, coordinator, known=True) == (False, 0)
+
+
+def test_error_stays_on_when_a_circuit_reports_it_without_event_data(ent):
+    coordinator, _ = _setup(ent.runtime)
+    assert _error_and_count(ent, coordinator, known=False, has_error=True)[0] is True
+
+
+def test_local_plant_error_is_off_without_cloud_events(ent):
+    """A local-only entry never has cloud events; its errors come from Modbus."""
+    coordinator, _ = _setup(ent.runtime, cloud_ok=False, reading=_reading(ent.runtime), local=True)
+    assert _error_and_count(ent, coordinator, known=False)[0] is False
+
+
 # --- Pre-filter cleaning due (issue #31) ---------------------------------------
 
 

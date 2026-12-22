@@ -351,6 +351,26 @@ def test_single_offline_poll_keeps_previous_data_silently(runtime, caplog):
     assert _online_records(caplog) == []
 
 
+def test_persistent_offline_forgets_that_events_were_known(runtime):
+    """The error and event entities turn unknown on this flag instead of "all clear"."""
+    coordinator, api = _coordinator(runtime, {("P1", _PATH): [None] * 3})
+    api.invalidate_plant_token = MagicMock()
+    event = {"eventType": "blocking", "code": 511, "timeResolved": None}
+    api.get_latest_event = AsyncMock(return_value=event)
+    api.get_events = AsyncMock(return_value=[event])
+    plant = _refresh(coordinator, api).plants["P1"]
+    assert (plant.events_known, plant.has_error) == (True, True)
+
+    _set_online(api, False)
+    plant = _offline_poll(coordinator)
+    assert (plant.events_known, plant.has_error) == (True, True)
+    assert _offline_poll(coordinator).events_known is False
+
+    _set_online(api, True)
+    plant = _refresh(coordinator, api).plants["P1"]
+    assert (plant.events_known, plant.has_error) == (True, True)
+
+
 def test_persistent_offline_is_logged_once_each_way(runtime, caplog):
     """A real outage must not be silent: unavailable plus one warning, then one info."""
     caplog.set_level(logging.INFO)

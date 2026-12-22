@@ -127,9 +127,13 @@ class HovalPlantError(CoordinatorEntity[HovalDataCoordinator], BinarySensorEntit
 
     @property
     def is_on(self) -> bool | None:
-        """Return true if the plant has an active error."""
+        """Return true if the plant has an active error; None without event data."""
         plant = self.coordinator.data.plants.get(self._plant_id)
         if plant is None:
+            return None
+        # A plant that stays offline comes back without its events, and "off"
+        # would then hide an open error. Local-only errors come from Modbus.
+        if not (plant.has_error or plant.events_known or self.coordinator.is_local):
             return None
         return plant.has_error
 

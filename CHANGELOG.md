@@ -5,6 +5,17 @@ All notable changes to this integration are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The text of a release's section is also the body of its
 GitHub release (see `.github/workflows/release.yml`).
 
+## [2.2.1] - Unreleased
+
+### Fixed
+
+- ***Error* and *Active events* no longer report "all clear" while the plant is offline.** When
+  Hoval's cloud reported the plant offline for two polls in a row (about 30 minutes), *Error*
+  switched to *off* and *Active events* to 0, even with an open message such as the pre-filter
+  reminder. Both now show *unknown* until the plant is back online. They also show *unknown* if the
+  cloud has not delivered any event data since the start, like *Pre-filter cleaning due*. An
+  automation that triggers when *Error* changes to *off* therefore no longer fires in these cases.
+
 ## [2.2.0] - 2026-12-21
 
 ### How to update

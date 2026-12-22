@@ -321,8 +321,8 @@ class HovalPlantData:
     circuits: dict[str, HovalCircuitData] = field(default_factory=dict)
     latest_event: HovalEventData | None = None
     events: list[HovalEventData] = field(default_factory=list)
-    # False until an events endpoint has answered once: an empty `events` then
-    # means "not known", not "nothing open".
+    # False until an events endpoint has answered once, and while the plant stays
+    # offline: an empty `events` then means "not known", not "nothing open".
     events_known: bool = False
     weather: HovalWeatherData | None = None
     # Gateway clock over Modbus (diagnostic): its offset to this system in whole
