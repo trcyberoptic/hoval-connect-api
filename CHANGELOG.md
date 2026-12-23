@@ -5,6 +5,37 @@ All notable changes to this integration are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The text of a release's section is also the body of its
 GitHub release (see `.github/workflows/release.yml`).
 
+## [2.2.2] - 2026-12-23
+
+### How to update
+
+Install the update under **Settings > Updates**, then **restart Home Assistant completely**. Towards
+Hoval's cloud the integration still identifies as `hoval-connect-api/1.1.0`
+([#24](https://github.com/trcyberoptic/hoval-connect-api/issues/24)), and polls the cloud on the
+same schedule as 2.2.1.
+
+**Kurz auf Deutsch:** Bricht die Einrichtung wegen Zeitüberschreitung ab, steht jetzt im Protokoll,
+welcher Hoval-Server nicht geantwortet hat. Die Einrichtung sagt ausserdem klar, dass lokales Modbus
+zurzeit nur mit HomeVent-Geräten funktioniert. Update unter **Einstellungen > Updates** installieren
+und Home Assistant komplett neu starten.
+
+### Fixed
+
+- **A setup that times out now says which Hoval server did not answer**
+  ([#35](https://github.com/trcyberoptic/hoval-connect-api/issues/35)). The dialog refers to the Home
+  Assistant log for the failed step, but the log only said "timed out after 30 s". It now names the
+  login server or the cloud server with the plant list, during setup and when signing in again.
+- **Setup waits 45 seconds instead of 30.** Hoval's cloud has been seen to need just over 30 seconds
+  to answer the plant list request with an error. Setup gave up at that moment, so the actual answer
+  never reached the log.
+
+### Changed
+
+- **Setup states that local Modbus works with HomeVent ventilation units only**
+  ([#34](https://github.com/trcyberoptic/hoval-connect-api/issues/34)). Owners of a boiler or heat
+  pump without a HomeVent were told to check the unit id and the wiring, which could not help. The
+  first dialog and the error message now name the limit and point to the cloud account.
+
 ## [2.2.1] - 2026-12-22
 
 ### How to update
