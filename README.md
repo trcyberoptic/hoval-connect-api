@@ -207,8 +207,8 @@ Scope: **HomeVent (HV) units only.** Heating, hot-water, solar and other circuit
 Parity and baud rate only matter for RS485. Hoval recommends a fixed IP address for Modbus TCP (DHCP set to
 "No" in Service > TTE-GW > General), and so do we: the integration finds the gateway by that address.
 The gateway must be reachable from Home Assistant on port 502. The panel may show UnitID 0, but the gateway
-has been seen to answer on **unit id 1**, so enter 1 first. If setup reports that no unit answered, try the
-unit id shown on the panel.
+has been seen to answer on **unit id 1**, so enter 1 first. If setup reports that no HomeVent unit
+answered although you have one, try the unit id shown on the panel.
 
 If setup says the gateway is reachable but does not answer Modbus requests, Modbus is most likely still
 switched off: the gateway accepts the connection on port 502 either way and only stays silent when Modbus is

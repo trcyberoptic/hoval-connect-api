@@ -185,9 +185,10 @@ class _FakeOptionsFlow:
 @pytest.fixture
 def flow_mod(monkeypatch):
     component = Path(__file__).resolve().parents[1] / "custom_components" / "hoval_connect"
-    # Other test modules stub voluptuous with a MagicMock at collection time.
-    if isinstance(sys.modules.get("voluptuous"), MagicMock):
-        monkeypatch.delitem(sys.modules, "voluptuous")
+    # Other test modules stub these with a MagicMock at collection time.
+    for name in ("voluptuous", "aiohttp"):
+        if isinstance(sys.modules.get(name), MagicMock):
+            monkeypatch.delitem(sys.modules, name)
     fake_ce = ModuleType("homeassistant.config_entries")
     fake_ce.ConfigFlow = _FakeConfigFlow
     fake_ce.ConfigFlowResult = dict
@@ -550,6 +551,8 @@ _TWO_PLANTS = [
 
 def _hybrid_api(monkeypatch, flow_mod, plants=None, error=None):
     class Api:
+        pending_step = "somewhere"
+
         def __init__(self, session, email, password):
             pass
 
@@ -618,6 +621,69 @@ def test_hybrid_login_errors_match_the_cloud_step(flow_mod, monkeypatch, error, 
     cloud = _run(_flow(flow_mod).async_step_cloud(_HYBRID_LOGIN))
     assert hybrid["step_id"] == "hybrid"
     assert hybrid["errors"] == cloud["errors"] == {"base": key}
+
+
+class _HangingSession:
+    """Answers the login (or not) and never answers the plant list."""
+
+    def __init__(self, login_answers):
+        self.login_answers = login_answers
+
+    def post(self, url, **kw):
+        return self._response(self.login_answers)
+
+    def request(self, method, url, **kw):
+        return self._response(False)
+
+    @contextlib.asynccontextmanager
+    async def _response(self, answers):
+        if not answers:
+            await asyncio.sleep(60)
+
+        async def body():
+            return {"id_token": "t"}
+
+        yield SimpleNamespace(status=200, json=body)
+
+
+@pytest.mark.parametrize("reauth", [False, True])
+@pytest.mark.parametrize(
+    ("login_answers", "host"),
+    [(False, "akwc5scsc.accounts.ondemand.com"), (True, "azure-iot-prod.hoval.com")],
+)
+def test_validation_timeout_names_the_pending_step(
+    flow_mod, monkeypatch, caplog, login_answers, host, reauth
+):
+    """Issue #35: "timed out after 30 s" did not say which server was silent."""
+    monkeypatch.setattr(flow_mod, "_VALIDATION_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(
+        flow_mod, "async_get_clientsession", lambda hass: _HangingSession(login_answers)
+    )
+    flow = _flow(flow_mod)
+    flow._get_reauth_entry = lambda: SimpleNamespace(unique_id="a@b.c")
+    step = flow.async_step_reauth_confirm if reauth else flow.async_step_cloud
+
+    result = _run(step({"email": "A@B.c", "password": "pw"}))
+
+    assert result["errors"] == {"base": "cannot_connect"}
+    (record,) = [r for r in caplog.records if "timed out" in r.getMessage()]
+    assert host in record.getMessage()
+
+
+def test_validation_outlasts_a_single_request(flow_mod):
+    """Hoval's server was seen to answer HTTP 500 after 30.0 to 30.2 s. With
+    equal limits the dialog gave up first and that answer never got logged."""
+    const = sys.modules["_flow_component.const"]
+    assert flow_mod._VALIDATION_TIMEOUT_S >= const.REQUEST_TIMEOUT + 10
+
+
+@pytest.mark.parametrize("name", ["strings.json", "translations/en.json", "translations/de.json"])
+def test_modbus_scope_is_stated_before_and_after_the_probe(name):
+    """Issue #34: a boiler-only owner was sent to check unit id and wiring."""
+    data = _translation(name)
+    assert "HomeVent" in data["config"]["step"]["user"]["description"]
+    for scope in (data["config"]["error"], data["options"]["error"]):
+        assert "Cloud" in scope["modbus_no_units"] or "cloud" in scope["modbus_no_units"]
 
 
 def test_hybrid_duplicate_account_aborts(flow_mod, monkeypatch):

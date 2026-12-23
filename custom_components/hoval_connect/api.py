@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from math import isfinite
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -201,6 +202,17 @@ class HovalConnectApi:
         # locks because _get_plant_access_token() calls _get_id_token().
         self._id_token_lock = asyncio.Lock()
         self._pat_lock = asyncio.Lock()
+
+    @property
+    def pending_step(self) -> str:
+        """What a `get_plants()` that was cut off by a timeout was waiting for.
+
+        For the log only: a cancelled request raises nothing that names its URL,
+        so issue #35 arrived as "timed out after 30 s" and nothing else.
+        """
+        if self._id_token:
+            return f"the plant list from Hoval's cloud ({urlsplit(BASE_URL).hostname})"
+        return f"Hoval's login server ({urlsplit(IDP_URL).hostname})"
 
     async def _fetch_json_with_retry(
         self,

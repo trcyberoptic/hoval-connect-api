@@ -63,7 +63,10 @@ _LOGGER = logging.getLogger(__name__)
 # client do not bound the whole get_plants() call (pagination loop, retries),
 # and the config flow has no coordinator watchdog — without this a
 # byte-dripping server hangs the setup dialog indefinitely.
-_VALIDATION_TIMEOUT_S = 30
+# Must stay above REQUEST_TIMEOUT: Hoval's cloud was seen to need just over 30 s
+# per attempt before answering /api/my-plants with HTTP 500. With equal limits
+# the dialog gave up first, and the log never showed that answer (issue #35).
+_VALIDATION_TIMEOUT_S = 45
 
 
 def _api_error_key(err: HovalApiError) -> str:
@@ -240,7 +243,11 @@ class HovalConnectConfigFlow(ConfigFlow, domain=DOMAIN):
             async with asyncio.timeout(_VALIDATION_TIMEOUT_S):
                 return await api.get_plants()
         except TimeoutError:
-            _LOGGER.warning("Hoval validation timed out after %d s", _VALIDATION_TIMEOUT_S)
+            _LOGGER.warning(
+                "Hoval validation timed out after %d s while waiting for %s",
+                _VALIDATION_TIMEOUT_S,
+                api.pending_step,
+            )
             errors["base"] = "cannot_connect"
         except HovalAuthError as err:
             _LOGGER.warning("Hoval auth failed: %s", err)
@@ -456,7 +463,9 @@ class HovalConnectConfigFlow(ConfigFlow, domain=DOMAIN):
                         await api.get_plants()
                 except TimeoutError:
                     _LOGGER.warning(
-                        "Hoval reauth validation timed out after %d s", _VALIDATION_TIMEOUT_S
+                        "Hoval reauth validation timed out after %d s while waiting for %s",
+                        _VALIDATION_TIMEOUT_S,
+                        api.pending_step,
                     )
                     errors["base"] = "cannot_connect"
                 except HovalAuthError:
