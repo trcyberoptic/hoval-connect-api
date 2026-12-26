@@ -201,8 +201,9 @@ class TestRetryCoversNonStandardStatuses:
         """Without one they inherit aiohttp's 5-minute default; `_request`'s
         timeout does not cover the token fetch nested inside `_headers()`."""
         src = _read("api.py")
-        # _request + both token calls
-        assert src.count("aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)") == 3
+        # _request + the plant token call
+        assert src.count("aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)") == 2
+        assert src.count("aiohttp.ClientTimeout(total=LOGIN_TIMEOUT)") == 1
 
 
 class TestUserAgentOverride:

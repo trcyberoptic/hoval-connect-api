@@ -21,6 +21,7 @@ from .const import (
     DURATION_MIDNIGHT,
     ID_TOKEN_TTL,
     IDP_URL,
+    LOGIN_TIMEOUT,
     PLANT_TOKEN_TTL,
     REQUEST_TIMEOUT,
     USER_AGENT,
@@ -219,6 +220,7 @@ class HovalConnectApi:
         description: str,
         make_request: Callable[[], Any],
         *,
+        url: str,
         auth_statuses: tuple[int, ...],
         auth_message: str,
         warn_on_auth: bool = True,
@@ -236,8 +238,9 @@ class HovalConnectApi:
         next poll — the same failure mode as the 2026-08-09 HTTP 599 outage.
 
         `make_request` is called once per attempt and must return a *fresh*
-        response context manager. `auth_statuses` are the statuses that mean the
-        credentials or token were rejected — a permanent answer, never retried.
+        response context manager. `url` only names the server in connection
+        errors. `auth_statuses` are the statuses that mean the credentials or
+        token were rejected — a permanent answer, never retried.
         """
         attempt = 0
         while attempt < _MAX_RETRIES:
@@ -284,20 +287,23 @@ class HovalConnectApi:
             except (HovalAuthError, HovalApiError):
                 raise
             except (aiohttp.ClientError, TimeoutError) as err:
+                step = f"{description} at {urlsplit(url).hostname}"
+                # aiohttp's total timeout is a TimeoutError without a message.
+                reason = str(err) or "timed out"
                 if attempt < _MAX_RETRIES - 1:
                     delay = _RETRY_BASE_DELAY * (2**attempt)
                     _LOGGER.warning(
                         "Connection error during %s, retrying in %.1fs (%d/%d): %s",
-                        description,
+                        step,
                         delay,
                         attempt + 1,
                         _MAX_RETRIES,
-                        err,
+                        reason,
                     )
                     await asyncio.sleep(delay)
                     attempt += 1
                     continue
-                raise HovalApiError(f"Connection error during {description}: {err}") from err
+                raise HovalApiError(f"Connection error during {step}: {reason}") from err
 
         raise HovalApiError(f"{description} failed after {_MAX_RETRIES} retries")
 
@@ -329,8 +335,9 @@ class HovalConnectApi:
                         "Content-Type": "application/x-www-form-urlencoded",
                         "User-Agent": USER_AGENT,
                     },
-                    timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+                    timeout=aiohttp.ClientTimeout(total=LOGIN_TIMEOUT),
                 ),
+                url=IDP_URL,
                 auth_statuses=(400, 401, 403),
                 auth_message="Invalid credentials",
             )
@@ -386,6 +393,7 @@ class HovalConnectApi:
                             },
                             timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
                         ),
+                        url=BASE_URL,
                         auth_statuses=(401,),
                         auth_message="ID token rejected",
                         warn_on_auth=not can_refresh,

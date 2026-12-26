@@ -44,6 +44,7 @@ from custom_components.hoval_connect.const import (  # noqa: E402
     DURATION_END_OF_PHASE,
     DURATION_FOUR_HOURS,
     DURATION_MIDNIGHT,
+    LOGIN_TIMEOUT,
     REQUEST_TIMEOUT,
     USER_AGENT,
 )
@@ -255,7 +256,25 @@ class TestHovalConnectApiAuth:
         await api._get_id_token()
 
         timeout = session.post.call_args.kwargs["timeout"]
-        assert timeout.total == REQUEST_TIMEOUT
+        assert timeout.total == LOGIN_TIMEOUT < REQUEST_TIMEOUT
+
+    @pytest.mark.asyncio
+    async def test_hanging_login_names_the_server(self, caplog):
+        """aiohttp's total timeout raises a TimeoutError with an empty message,
+        so the log ended in "during authentication: " and named nothing (#35)."""
+        session = _make_session()
+        session.post = MagicMock(side_effect=TimeoutError())
+
+        api = HovalConnectApi(session, "test@example.com", "password123")
+        expected = "during authentication at akwc5scsc.accounts.ondemand.com"
+        with (
+            patch(_SLEEP, new_callable=AsyncMock),
+            pytest.raises(HovalApiError, match=f"{expected}: timed out$"),
+        ):
+            await api._get_id_token()
+        retries = [r.getMessage() for r in caplog.records if expected in r.getMessage()]
+        assert len(retries) == _MAX_RETRIES - 1
+        assert all(message.endswith("timed out") for message in retries)
 
     @pytest.mark.asyncio
     async def test_invalidate_tokens(self):

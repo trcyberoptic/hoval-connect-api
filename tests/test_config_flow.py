@@ -677,6 +677,16 @@ def test_validation_outlasts_a_single_request(flow_mod):
     assert flow_mod._VALIDATION_TIMEOUT_S >= const.REQUEST_TIMEOUT + 10
 
 
+def test_validation_fits_every_login_attempt(flow_mod):
+    """Issue #35: a repeated login got through where the first one hung."""
+    const = sys.modules["_flow_component.const"]
+    api = sys.modules["_flow_component.api"]
+    pauses = sum(api._RETRY_BASE_DELAY * 2**n for n in range(api._MAX_RETRIES - 1))
+    # aiohttp rounds timeouts above 5 s up to the next full second
+    attempts = api._MAX_RETRIES * (const.LOGIN_TIMEOUT + 1)
+    assert attempts + pauses < flow_mod._VALIDATION_TIMEOUT_S
+
+
 @pytest.mark.parametrize("name", ["strings.json", "translations/en.json", "translations/de.json"])
 def test_modbus_scope_is_stated_before_and_after_the_probe(name):
     """Issue #34: a boiler-only owner was sent to check unit id and wiring."""

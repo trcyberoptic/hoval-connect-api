@@ -143,6 +143,9 @@ EVENTS_CACHE_TTL = timedelta(minutes=3)
 
 # HTTP request timeout (seconds)
 REQUEST_TIMEOUT = 30
+# The login normally answers within 0.2 s. A login that hangs does not recover,
+# but a new attempt can get through (issue #35), so give up on it early.
+LOGIN_TIMEOUT = 10
 
 # Circuit types
 CIRCUIT_TYPE_HV = "HV"

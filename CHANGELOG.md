@@ -5,6 +5,16 @@ All notable changes to this integration are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The text of a release's section is also the body of its
 GitHub release (see `.github/workflows/release.yml`).
 
+## [2.2.3] - Unreleased
+
+### Changed
+
+- **A login that hangs is retried after 10 seconds instead of 30**
+  ([#35](https://github.com/trcyberoptic/hoval-connect-api/issues/35)). On one network, connections
+  to Hoval's login server hung from time to time, while a repeated attempt got through. Setup now
+  has time for three login attempts instead of little more than one. If all of them fail, the log
+  names the server and the reason, also outside of setup.
+
 ## [2.2.2] - 2026-12-23
 
 ### How to update
