@@ -294,7 +294,7 @@
       "bl_fa_status": {
         "name": "Wärmeerzeuger FA Status",
         "state": {
-          "hp_off": "WP AUS",
+          "hp_off": "Aus",
           "hp_heating": "Heizen mit WP",
           "active_cooling": "Aktivkühlen",
           "blocked": "Sperre (Bivalenz, WW, ...)",

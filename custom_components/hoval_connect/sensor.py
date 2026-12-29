@@ -116,6 +116,18 @@ def _has_modbus(circuit: HovalCircuitData) -> bool:
     return circuit.modbus is not None
 
 
+def _zero_when_off(circuit: HovalCircuitData, key: str) -> Any | None:
+    """Return a live value of a heat generator, "0" while it reports being off.
+
+    The cloud then leaves the key out instead of sending zero (captures in #13).
+    Without the "off" the value stays unknown: it may just not have been fetched.
+    """
+    value = circuit.live_values.get(key)
+    if value is None and circuit.live_values.get("status") == "off":
+        return "0"
+    return value
+
+
 # Modbus program (Betriebswahl) -> the state keys hv_operating_selection had
 # in v1.0.18. "ecoMode" is not a valid state key (hassfest: lowercase only).
 HV_OPERATING_SELECTIONS: dict[str, str] = {
@@ -585,7 +597,7 @@ CIRCUIT_SENSOR_DESCRIPTIONS: tuple[HovalSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         state_class=SensorStateClass.MEASUREMENT,
         circuit_types=frozenset({CIRCUIT_TYPE_BL}),
-        value_fn=lambda c: c.live_values.get("currentEnergyOutput"),
+        value_fn=lambda c: _zero_when_off(c, "currentEnergyOutput"),
     ),
     HovalSensorEntityDescription(
         key="modulation",
@@ -594,7 +606,7 @@ CIRCUIT_SENSOR_DESCRIPTIONS: tuple[HovalSensorEntityDescription, ...] = (
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         circuit_types=frozenset({CIRCUIT_TYPE_BL}),
-        value_fn=lambda c: c.live_values.get("modulation"),
+        value_fn=lambda c: _zero_when_off(c, "modulation"),
     ),
     HovalSensorEntityDescription(
         key="bl_fa_status",
@@ -605,7 +617,7 @@ CIRCUIT_SENSOR_DESCRIPTIONS: tuple[HovalSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         circuit_types=frozenset({CIRCUIT_TYPE_BL}),
         value_fn=lambda c: (
-            BOILER_FA_STATES.get(v) if (v := c.live_values.get("faStatus")) is not None else None
+            BOILER_FA_STATES.get(v) if (v := _zero_when_off(c, "faStatus")) is not None else None
         ),
     ),
     # WW (Warm Water) sensors

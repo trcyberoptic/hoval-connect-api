@@ -294,7 +294,7 @@
       "bl_fa_status": {
         "name": "Heat generator FA status",
         "state": {
-          "hp_off": "Heatpump off",
+          "hp_off": "Off",
           "hp_heating": "Heatpump heating",
           "active_cooling": "Active cooling",
           "blocked": "Blocked (Bivalence, DHW, ...)",

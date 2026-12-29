@@ -349,6 +349,46 @@ def test_raw_ppm_air_quality_sensors_metadata_and_values(ent):
             assert key in sensors, f"{key} missing in {name}"
 
 
+@pytest.mark.parametrize(
+    ("live_values", "expected"),
+    [
+        # Off and running as captured from two heat pumps (#13). The cloud leaves
+        # the keys out while the heat generator is off (#35).
+        ({"status": "off", "tempActual": "31.0", "tempTarget": "0.0"}, (0.0, 0.0, "hp_off")),
+        ({"status": "heating", "modulation": "50", "faStatus": "1"}, (50.0, None, "hp_heating")),
+        # A value the cloud does send wins
+        (
+            {"status": "off", "modulation": "3", "currentEnergyOutput": "1", "faStatus": "16"},
+            (3.0, 1.0, "restart_delay"),
+        ),
+        # No data at all: nobody knows whether it runs
+        ({}, (None, None, None)),
+    ],
+)
+def test_heat_generator_that_is_off_reads_zero(ent, live_values, expected):
+    coordinator, circuit = _setup(ent.runtime)
+    circuit.live_values = live_values
+    keys = ("modulation", "current_output_heating", "bl_fa_status")
+    values = tuple(_sensor(ent, coordinator, circuit, key).native_value for key in keys)
+    assert values == expected
+
+
+def test_heat_generator_off_does_not_zero_other_sensors(ent):
+    """A missing counter or temperature is unknown, not zero."""
+    coordinator, circuit = _setup(ent.runtime)
+    circuit.live_values = {"status": "off"}
+    for key in ("total_energy", "operating_hours", "return_temperature"):
+        assert _sensor(ent, coordinator, circuit, key).native_value is None
+
+
+def test_fa_status_off_label_fits_every_heat_generator(ent):
+    labels = [
+        _translations(name)["entity"]["sensor"]["bl_fa_status"]["state"]["hp_off"]
+        for name in _TRANSLATION_FILES
+    ]
+    assert sorted(labels) == ["Aus", "Off", "Off"]
+
+
 def test_no_modbus_sensors_without_modbus(ent):
     coordinator, _ = _setup(ent.runtime)
     keys = _created_keys(ent, coordinator)
