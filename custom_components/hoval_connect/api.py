@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import ssl
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from math import isfinite
 from typing import Any
 from urllib.parse import urlsplit
 
 import aiohttp
+import certifi
 
 from .const import (
     BASE_URL,
@@ -181,6 +184,21 @@ def build_v4_temporary_change_body(
     return {"type": "endOfPhase", "value": value}
 
 
+def _small_hello_context() -> ssl.SSLContext:
+    """Return an SSL context whose first TLS message fits into one packet.
+
+    OpenSSL 3.5 and later also offer a post-quantum key (ML-KEM) there, which
+    takes the message from about 520 to 1570 bytes. Some firewalls let such a
+    connection hang (issue #35, Sophos KBA-000009276). Uses the same CA
+    certificates as Home Assistant. Reads them from disk: run it in an executor.
+    """
+    context = ssl.create_default_context(
+        cafile=os.environ.get("REQUESTS_CA_BUNDLE", certifi.where())
+    )
+    context.set_ecdh_curve("X25519")
+    return context
+
+
 class HovalConnectApi:
     """Async client for the Hoval Connect cloud API."""
 
@@ -203,6 +221,8 @@ class HovalConnectApi:
         # locks because _get_plant_access_token() calls _get_id_token().
         self._id_token_lock = asyncio.Lock()
         self._pat_lock = asyncio.Lock()
+        # `ssl=` for the login; True means the session's own context.
+        self._login_ssl: ssl.SSLContext | bool = True
 
     @property
     def pending_step(self) -> str:
@@ -224,6 +244,7 @@ class HovalConnectApi:
         auth_statuses: tuple[int, ...],
         auth_message: str,
         warn_on_auth: bool = True,
+        before_reconnect: Callable[[], Awaitable[None]] | None = None,
     ) -> Any:
         """Run a token-endpoint request, retrying transient failures like `_request`.
 
@@ -241,6 +262,7 @@ class HovalConnectApi:
         response context manager. `url` only names the server in connection
         errors. `auth_statuses` are the statuses that mean the credentials or
         token were rejected — a permanent answer, never retried.
+        `before_reconnect` runs before the retry that follows a connection error.
         """
         attempt = 0
         while attempt < _MAX_RETRIES:
@@ -300,12 +322,27 @@ class HovalConnectApi:
                         _MAX_RETRIES,
                         reason,
                     )
+                    if before_reconnect is not None:
+                        await before_reconnect()
                     await asyncio.sleep(delay)
                     attempt += 1
                     continue
                 raise HovalApiError(f"Connection error during {step}: {reason}") from err
 
         raise HovalApiError(f"{description} failed after {_MAX_RETRIES} retries")
+
+    async def _switch_login_ssl(self) -> None:
+        """Repeat a failed login with the other TLS variant.
+
+        The variant that works stays in use, so a firewall that hangs the large
+        first message costs one timeout, not one per login. Dropping ML-KEM loses
+        nothing: the login server picks X25519 either way (checked 2026-12-24).
+        """
+        if self._login_ssl is True:
+            loop = asyncio.get_running_loop()
+            self._login_ssl = await loop.run_in_executor(None, _small_hello_context)
+        else:
+            self._login_ssl = True
 
     async def _get_id_token(self) -> str:
         """Get or refresh the ID token via OAuth2 password grant.
@@ -336,10 +373,12 @@ class HovalConnectApi:
                         "User-Agent": USER_AGENT,
                     },
                     timeout=aiohttp.ClientTimeout(total=LOGIN_TIMEOUT),
+                    ssl=self._login_ssl,
                 ),
                 url=IDP_URL,
                 auth_statuses=(400, 401, 403),
                 auth_message="Invalid credentials",
+                before_reconnect=self._switch_login_ssl,
             )
 
             # A non-dict body would make the `.keys()` log below raise

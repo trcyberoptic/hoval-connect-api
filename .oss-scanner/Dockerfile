@@ -18,7 +18,7 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 #    installs (a source contract keeps the two lists in step), plus ruff, so a
 #    proposed patch can be checked against the lint gate as well. These tests stub
 #    Home Assistant and need no network: `python -m pytest tests/` from /src.
-RUN pip install pytest pytest-asyncio pytest-cov aiohttp voluptuous ruff
+RUN pip install pytest pytest-asyncio pytest-cov aiohttp certifi voluptuous ruff
 
 # 2. A real Home Assistant, in its own venv so that its exact pins cannot change
 #    what the repository's tests run against. pytest-homeassistant-custom-component

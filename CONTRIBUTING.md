@@ -35,7 +35,7 @@ speculation — the README follows that rule throughout.
 Python 3.12+ is required. Home Assistant does **not** need to be installed:
 
 ```bash
-pip install pytest pytest-asyncio pytest-cov aiohttp voluptuous ruff
+pip install pytest pytest-asyncio pytest-cov aiohttp certifi voluptuous ruff
 ```
 
 ### Running tests

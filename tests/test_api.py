@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import ssl
+import struct
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -38,6 +40,7 @@ from custom_components.hoval_connect.api import (  # noqa: E402
     _hours_until_local_midnight,
     _is_gateway_block,
     _is_retryable_status,
+    _small_hello_context,
     build_v4_temporary_change_body,
 )
 from custom_components.hoval_connect.const import (  # noqa: E402
@@ -52,6 +55,27 @@ from custom_components.hoval_connect.const import (  # noqa: E402
 # Retrying token endpoints means the transport-failure tests now walk the whole
 # backoff ladder; patch the sleep or every one of them costs 3 real seconds.
 _SLEEP = "custom_components.hoval_connect.api.asyncio.sleep"
+
+
+_X25519 = 0x001D
+
+
+def _offered_groups(context: ssl.SSLContext) -> list[int]:
+    """The key-exchange groups in the first TLS message this context sends."""
+    outgoing = ssl.MemoryBIO()
+    tls = context.wrap_bio(ssl.MemoryBIO(), outgoing, server_hostname="example.com")
+    with pytest.raises(ssl.SSLWantReadError):
+        tls.do_handshake()
+    hello = outgoing.read()
+    pos = 5 + 4 + 2 + 32  # record header, handshake header, version, random
+    pos += 1 + hello[pos]  # session id
+    pos += 2 + struct.unpack_from(">H", hello, pos)[0]  # cipher suites
+    pos += 1 + hello[pos] + 2  # compression methods, extensions length
+    while True:
+        extension, length = struct.unpack_from(">HH", hello, pos)
+        if extension == 10:  # supported_groups
+            return list(struct.unpack_from(f">{(length - 2) // 2}H", hello, pos + 6))
+        pos += 4 + length
 
 
 def _make_response(status: int, json_data=None, text: str = "") -> MagicMock:
@@ -275,6 +299,51 @@ class TestHovalConnectApiAuth:
         retries = [r.getMessage() for r in caplog.records if expected in r.getMessage()]
         assert len(retries) == _MAX_RETRIES - 1
         assert all(message.endswith("timed out") for message in retries)
+
+    @pytest.mark.asyncio
+    async def test_hanging_login_is_repeated_with_a_small_client_hello(self):
+        """Some firewalls hang TLS connections whose first message spans two
+        packets, which a post-quantum key share causes (#35)."""
+        session = _make_session()
+        login = _make_response(200, {"id_token": "token"})
+        session.post = MagicMock(side_effect=[TimeoutError(), login, login])
+
+        api = HovalConnectApi(session, "test@example.com", "password123")
+        with patch(_SLEEP, new_callable=AsyncMock):
+            assert await api._get_id_token() == "token"
+            api.invalidate_tokens()
+            await api._get_id_token()
+
+        first, second, next_login = [c.kwargs["ssl"] for c in session.post.call_args_list]
+        assert first is True  # the session's own context, i.e. Home Assistant's
+        assert _offered_groups(second) == [_X25519]
+        # What worked is kept, or every login would hang for 10 s first
+        assert next_login is second
+
+    @pytest.mark.asyncio
+    async def test_failing_small_client_hello_falls_back_to_the_default(self):
+        """An outage must not pin the small variant: it alternates."""
+        session = _make_session()
+        session.post = MagicMock(side_effect=TimeoutError())
+
+        api = HovalConnectApi(session, "test@example.com", "password123")
+        with patch(_SLEEP, new_callable=AsyncMock), pytest.raises(HovalApiError):
+            await api._get_id_token()
+
+        used = [c.kwargs["ssl"] is True for c in session.post.call_args_list]
+        assert used == [True, False, True]
+
+    def test_small_client_hello_context_still_verifies_the_server(self, monkeypatch):
+        """Same CA certificates as Home Assistant, including a custom bundle."""
+        monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+        context = _small_hello_context()
+        assert context.verify_mode is ssl.CERT_REQUIRED
+        assert context.check_hostname
+        assert context.get_ca_certs()
+
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/no/such/bundle.pem")
+        with pytest.raises(FileNotFoundError):
+            _small_hello_context()
 
     @pytest.mark.asyncio
     async def test_invalidate_tokens(self):
