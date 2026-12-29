@@ -5,15 +5,36 @@ All notable changes to this integration are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The text of a release's section is also the body of its
 GitHub release (see `.github/workflows/release.yml`).
 
-## [2.2.3] - Unreleased
+## [2.2.3] - 2026-12-29
+
+### How to update
+
+Install the update under **Settings > Updates**, then **restart Home Assistant completely**. Towards
+Hoval's cloud the integration still identifies as `hoval-connect-api/1.1.0`
+([#24](https://github.com/trcyberoptic/hoval-connect-api/issues/24)), and polls the cloud on the
+same schedule as 2.2.2.
+
+**Kurz auf Deutsch:** Manche Firewalls lassen die Anmeldung bei Hoval hängen. Die Integration gibt
+jetzt nach 10 Sekunden auf und versucht es so noch einmal, dass auch diese Firewalls die Anmeldung
+durchlassen. Update unter **Einstellungen > Updates** installieren und Home Assistant komplett neu
+starten.
+
+### Fixed
+
+- **The login gets through firewalls that hang modern TLS connections**
+  ([#35](https://github.com/trcyberoptic/hoval-connect-api/issues/35)). Home Assistant offers a
+  post-quantum key when it opens an encrypted connection. The first message then no longer fits into
+  one network packet, and some firewalls let the connection hang (Sophos describes this in
+  [KBA-000009276](https://support.sophos.com/support/s/article/KBA-000009276?language=en_US)). If a
+  login fails to connect, the integration now repeats it with a small first message, and keeps using
+  the variant that works. The connection is encrypted and verified as before. Hoval's login server
+  does not use the post-quantum key anyway.
 
 ### Changed
 
-- **A login that hangs is retried after 10 seconds instead of 30**
-  ([#35](https://github.com/trcyberoptic/hoval-connect-api/issues/35)). On one network, connections
-  to Hoval's login server hung from time to time, while a repeated attempt got through. Setup now
-  has time for three login attempts instead of little more than one. If all of them fail, the log
-  names the server and the reason, also outside of setup.
+- **A login that hangs is retried after 10 seconds instead of 30.** Setup now has time for three
+  login attempts instead of little more than one. If all of them fail, the log names the server and
+  the reason, also outside of setup.
 
 ## [2.2.2] - 2026-12-23
 
