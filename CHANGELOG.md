@@ -5,6 +5,34 @@ All notable changes to this integration are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The text of a release's section is also the body of its
 GitHub release (see `.github/workflows/release.yml`).
 
+## [2.2.4] - 2026-12-29
+
+### How to update
+
+Install the update under **Settings > Updates**, then **restart Home Assistant completely**. Towards
+Hoval's cloud the integration still identifies as `hoval-connect-api/1.1.0`
+([#24](https://github.com/trcyberoptic/hoval-connect-api/issues/24)), and polls the cloud on the
+same schedule as 2.2.3.
+
+**Kurz auf Deutsch:** Ist die Wärmepumpe oder der Heizkessel aus, zeigen *Modulation* und *Aktuelle
+Leistung Heizen* jetzt 0 und der *FA Status* «Aus» statt «Unbekannt». Update unter **Einstellungen >
+Updates** installieren und Home Assistant komplett neu starten.
+
+### Fixed
+
+- **Heat generator values read zero instead of *unknown* while it is off**
+  ([#35](https://github.com/trcyberoptic/hoval-connect-api/issues/35)). Hoval's cloud leaves these
+  values out and only reports the status "off". *Modulation* now shows 0 %, *Current output heating*
+  0 kW, and *Heat generator FA status* shows *Off*. If the cloud delivers no data, they still show
+  *unknown*. Two effects to know about: averages in the long-term statistics of *Modulation* and
+  *Current output heating* now include the time when the heat generator is off, and on plants whose
+  cloud never reports a heating output, that sensor shows 0 kW while off and *unknown* while running.
+
+### Changed
+
+- **The FA status text "Heatpump off" is now "Off"** (German "Aus" instead of "WP AUS"), so it also
+  fits gas and oil boilers. The state itself is still `hp_off`, so automations keep working.
+
 ## [2.2.3] - 2026-12-29
 
 ### How to update
