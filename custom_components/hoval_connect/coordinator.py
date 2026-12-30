@@ -284,6 +284,9 @@ class HovalCircuitData:
     constant_value: float | None = None
     eco_mode_value: float | None = None
     live_values: dict[str, str] = field(default_factory=dict)
+    # Live value keys the cloud has sent for this circuit since the start. A
+    # resting heat generator leaves some out; others it may never send (#35).
+    reported_live_keys: tuple[str, ...] = ()
     active_week_name: str | None = None
     active_day_program_name: str | None = None
     program_air_volume: float | None = None
@@ -624,6 +627,8 @@ class HovalDataCoordinator(DataUpdateCoordinator[HovalData]):
         # value: (operation mode string, monotonic timestamp).
         self._mode_override: dict[tuple[str, str], tuple[str, float]] = {}
         self._last_week_program: dict[tuple[str, str], str] = {}
+        # Behind HovalCircuitData.reported_live_keys, which is rebuilt every poll.
+        self._reported_live_keys: dict[tuple[str, str], set[str]] = {}
         # Circuit paths repeat across plants. Cache both data and empty
         # results per plant, with a monotonic deadline for the next probe.
         self._program_cache: dict[tuple[str, str], tuple[Any, float]] = {}
@@ -1425,6 +1430,9 @@ class HovalDataCoordinator(DataUpdateCoordinator[HovalData]):
                         _LOGGER.debug("Circuit %s live_values: %s", path, circuit_data.live_values)
                     else:
                         _LOGGER.debug("Live values not available for %s", path)
+                    reported = self._reported_live_keys.setdefault(program_key, set())
+                    reported.update(k for k, v in circuit_data.live_values.items() if v is not None)
+                    circuit_data.reported_live_keys = tuple(sorted(reported))
 
                     limits, setpoints = (
                         cached_details[:2] if cached_details else ((None, None), (None, None))

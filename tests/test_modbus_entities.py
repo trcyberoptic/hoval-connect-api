@@ -360,6 +360,10 @@ def test_raw_ppm_air_quality_sensors_metadata_and_values(ent):
         # the keys out while the heat generator is off (#35).
         ({"status": "off", "tempActual": "31.0", "tempTarget": "0.0"}, (0.0, 0.0, "hp_off")),
         ({"status": "heating", "modulation": "50", "faStatus": "1"}, (50.0, None, "hp_heating")),
+        # Another heat pump keeps the status "heating" during a break (#35)
+        ({"status": "heating", "tempActual": "40.5", "tempTarget": "0.0"}, (0.0, 0.0, "hp_off")),
+        # Running without these values: never call that zero
+        ({"status": "heating", "tempActual": "48.5", "tempTarget": "42.5"}, (None, None, None)),
         # A value the cloud does send wins
         (
             {"status": "off", "modulation": "3", "currentEnergyOutput": "1", "faStatus": "16"},
@@ -375,6 +379,20 @@ def test_heat_generator_that_is_off_reads_zero(ent, live_values, expected):
     keys = ("modulation", "current_output_heating", "bl_fa_status")
     values = tuple(_sensor(ent, coordinator, circuit, key).native_value for key in keys)
     assert values == expected
+
+
+def test_heat_generator_value_that_was_reported_before_reads_zero(ent):
+    """A break with the target temperature still set: only a value this plant sends is zero."""
+    coordinator, circuit = _setup(ent.runtime)
+    circuit.live_values = {"status": "heating", "tempTarget": "42.5"}
+    circuit.reported_live_keys = ("faStatus", "modulation", "status", "tempTarget")
+    assert _sensor(ent, coordinator, circuit, "modulation").native_value == 0.0
+    assert _sensor(ent, coordinator, circuit, "bl_fa_status").native_value == "hp_off"
+    assert _sensor(ent, coordinator, circuit, "current_output_heating").native_value is None
+
+    # The fetch failed: nobody knows whether it runs
+    circuit.live_values = {}
+    assert _sensor(ent, coordinator, circuit, "modulation").native_value is None
 
 
 def test_heat_generator_off_does_not_zero_other_sensors(ent):

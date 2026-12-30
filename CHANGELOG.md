@@ -14,10 +14,16 @@ To use the optional **Hoval HomeVent** card, add `/hoval_connect/hoval-homevent-
 JavaScript module under **Settings > Dashboards > ⋮ > Resources** and reload your browser.
 Add the card to a dashboard and choose your fan.
 
+Towards Hoval's cloud the integration still identifies as `hoval-connect-api/1.1.0`
+([#24](https://github.com/trcyberoptic/hoval-connect-api/issues/24)), and polls the cloud on the
+same schedule as 2.2.4.
+
 **Deutsch** – Die optionale HomeVent-Karte zeigt Luftmenge, Luftfeuchte und Programm.
 Sie unterscheidet zwischen temporären Änderungen und dem Speichern im Konstantbetrieb.
 Zum Einrichten nach dem Neustart unter **Einstellungen > Dashboards > ⋮ > Ressourcen** die
 Adresse oben als JavaScript-Modul hinzufügen, den Browser neu laden und die Karte hinzufügen.
+Ausserdem zeigen *Modulation*, *Aktuelle Leistung Heizen* und *FA Status* in Pausen der Wärmepumpe
+jetzt auch dann 0 bzw. «Aus», wenn sie weiterhin «heating» meldet.
 
 ### Added
 
@@ -34,6 +40,16 @@ Adresse oben als JavaScript-Modul hinzufügen, den Browser neu laden und die Kar
 - General settings and selectable durations, intervals and startup options follow the UI language.
 - The fan checks the route again before sending a delayed speed command and reports a failed write
   instead of silently reverting on the card.
+
+### Fixed
+
+- **Heat generator values read zero during a break on more heat pumps**
+  ([#35](https://github.com/trcyberoptic/hoval-connect-api/issues/35)). 2.2.4 relied on the status
+  "off", but some heat pumps keep reporting "heating" while they rest. When Hoval's cloud leaves
+  the value out, *Modulation* and *Current output heating* now also show 0, and *Heat generator FA
+  status* shows *Off*, if the target temperature is 0 or if the plant has already sent that value
+  since Home Assistant started. A value that a plant never sends still shows *unknown* while the
+  heat generator is running.
 
 ## [2.2.4] - 2026-12-29
 

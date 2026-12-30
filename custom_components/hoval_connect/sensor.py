@@ -117,13 +117,21 @@ def _has_modbus(circuit: HovalCircuitData) -> bool:
 
 
 def _zero_when_off(circuit: HovalCircuitData, key: str) -> Any | None:
-    """Return a live value of a heat generator, "0" while it reports being off.
+    """Return a live value of a heat generator, "0" while it is not running.
 
-    The cloud then leaves the key out instead of sending zero (captures in #13).
-    Without the "off" the value stays unknown: it may just not have been fetched.
+    The cloud then leaves the key out instead of sending zero. The status alone
+    does not tell: some plants report "off" (#13), others stay on "heating" with
+    a target temperature of 0 (#35). A break with the target still set shows
+    only by a key that this plant has sent before. A key it never sends stays
+    unknown while it runs, and so does everything when the fetch failed.
     """
-    value = circuit.live_values.get(key)
-    if value is None and circuit.live_values.get("status") == "off":
+    live = circuit.live_values
+    value = live.get(key)
+    if value is None and (
+        live.get("status") == "off"
+        or str(live.get("tempTarget")) in ("0", "0.0")
+        or (live and key in circuit.reported_live_keys)
+    ):
         return "0"
     return value
 

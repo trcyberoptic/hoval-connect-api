@@ -453,3 +453,29 @@ def test_events_known_only_after_the_cloud_delivered_them(runtime):
     api.get_events = failing
     runtime.clock.advance(3600)
     assert _refresh(coordinator, api).plants["P1"].events_known is True
+
+
+def test_circuit_remembers_which_live_values_it_has_reported(runtime):
+    """The cloud drops keys while a heat generator rests (#35): keep what it has sent."""
+    key = ("P1", _PATH)
+    coordinator, api = _coordinator(runtime, {key: [_programs("Winter")], ("P2", _PATH): [None]})
+    running = [{"key": "status", "value": "heating"}, {"key": "modulation", "value": "30"}]
+    resting = [{"key": "status", "value": "heating"}, {"key": "faStatus", "value": None}]
+    responses = [running, resting, runtime.api.HovalApiError("HTTP 500"), resting]
+
+    async def live_values(plant, path, circuit_type):
+        if plant != "P1":
+            return [{"key": "status", "value": "off"}]
+        response = responses.pop(0)
+        if isinstance(response, BaseException):
+            raise response
+        return response
+
+    api.get_live_values = live_values
+    while responses:
+        data = _refresh(coordinator, api)
+        # Survives breaks and failed polls; a null is not a reported value
+        circuit = data.plants["P1"].circuits[_PATH]
+        assert circuit.reported_live_keys == ("modulation", "status")
+        # and belongs to one circuit of one plant
+        assert data.plants["P2"].circuits[_PATH].reported_live_keys == ("status",)
