@@ -2,79 +2,106 @@
   "config": {
     "step": {
       "user": {
-        "title": "Hoval Connect",
-        "description": "How should Home Assistant connect to your Hoval system? Local and hybrid need a HomeVent ventilation unit and Modbus enabled on the Hoval gateway, which is off by default. For heating and hot water alone, choose the cloud account.",
+        "title": "Choose a connection",
+        "description": "**Cloud** supports heating, hot water and ventilation. **Hybrid** adds local HomeVent readings. In both modes, fan speed changes are temporary.\n\n**Local** controls HomeVent without a cloud account. Moving the slider selects the constant program until you choose another program.\n\nHybrid and local require HomeVent and Modbus TCP on the gateway. Modbus is off by default.",
         "menu_options": {
-          "cloud": "Hoval Connect cloud account",
-          "hybrid": "Cloud account + local Modbus (hybrid)",
-          "local": "Local gateway (Modbus TCP, no account)"
+          "cloud": "Cloud · Hoval Connect account",
+          "hybrid": "Hybrid · Account and Modbus gateway",
+          "local": "Local · Modbus gateway only"
         }
       },
       "cloud": {
-        "title": "Hoval Connect",
-        "description": "Enter your Hoval Connect account credentials.",
+        "title": "Sign in to the cloud",
+        "description": "Use your Hoval Connect login.",
         "data": {
           "email": "Email",
           "password": "Password"
         }
       },
       "hybrid": {
-        "title": "Hoval Connect (hybrid)",
-        "description": "Step 1 of 2: enter your Hoval Connect account credentials. The Modbus gateway follows in the next step.",
+        "title": "Step 1 of 2 · Cloud login",
+        "description": "Sign in to Hoval Connect. Next, connect your HomeVent gateway.",
         "data": {
           "email": "Email",
           "password": "Password"
         }
       },
       "hybrid_gateway": {
-        "title": "Hoval gateway for Modbus",
-        "description": "Step 2 of 2: Modbus is off by default. On the TopTronic E panel go to Service > TTE-GW > Modbus > Einstellungen, switch \"Aktiv\" on and set \"Mode\" to TCP (not RTU, which is RS485). UnitID on the panel may stay at 0; the gateway still answers on unit id 1. Parity and baud rate only matter for RS485. A fixed IP address for the gateway is recommended.",
+        "title": "Step 2 of 2 · Modbus gateway",
+        "description": "On the TopTronic E panel, go to Service > TTE-GW > Modbus > Einstellungen. Enable \"Aktiv\" and set \"Mode\" to TCP. RTU is for RS485.",
         "data": {
-          "host": "Host",
-          "port": "Port",
-          "unit_id": "Unit ID",
-          "modbus_scan_interval": "Modbus polling interval",
-          "modbus_plant_id": "Plant of the Modbus gateway"
+          "host": "Gateway address",
+          "modbus_plant_id": "Plant"
         },
         "data_description": {
-          "host": "Hostname or IP address of the TTE-GW gateway.",
-          "port": "Modbus TCP port. The default is 502.",
-          "unit_id": "Modbus unit id of the gateway. It usually answers on unit id 1.",
-          "modbus_scan_interval": "How often to read the gateway over Modbus (seconds).",
-          "modbus_plant_id": "Which plant of your account the gateway belongs to."
+          "host": "Hostname or IP address of the TTE-GW. A fixed address is recommended.",
+          "modbus_plant_id": "Choose the plant connected to this gateway."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "data": {
+              "port": "Modbus TCP port",
+              "unit_id": "Unit ID",
+              "modbus_scan_interval": "Modbus polling interval"
+            },
+            "data_description": {
+              "port": "The default port is 502.",
+              "unit_id": "Usually 1, even if the panel shows 0."
+            }
+          }
         }
       },
       "local": {
-        "title": "Local Hoval gateway",
-        "description": "Connect to a TTE-GW gateway over Modbus TCP. No Hoval account is needed. Modbus is off by default. On the TopTronic E panel go to Service > TTE-GW > Modbus > Einstellungen, switch \"Aktiv\" on and set \"Mode\" to TCP (not RTU, which is RS485). UnitID on the panel may stay at 0; the gateway still answers on unit id 1. Parity and baud rate only matter for RS485. A fixed IP address for the gateway is recommended.",
+        "title": "Local HomeVent gateway",
+        "description": "The fan slider selects the constant program until you switch programs.\n\nOn the TopTronic E panel, go to Service > TTE-GW > Modbus > Einstellungen. Enable \"Aktiv\" and set \"Mode\" to TCP. RTU is for RS485.",
         "data": {
-          "host": "Host",
-          "port": "Port",
-          "unit_id": "Unit ID"
+          "host": "Gateway address"
         },
         "data_description": {
-          "host": "Hostname or IP address of the TTE-GW gateway.",
-          "port": "Modbus TCP port. The default is 502.",
-          "unit_id": "Modbus unit id of the gateway. It usually answers on unit id 1."
+          "host": "Hostname or IP address of the TTE-GW. A fixed address is recommended."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "data": {
+              "port": "Modbus TCP port",
+              "unit_id": "Unit ID",
+              "modbus_scan_interval": "Modbus polling interval"
+            },
+            "data_description": {
+              "port": "The default port is 502.",
+              "unit_id": "Usually 1, even if the panel shows 0."
+            }
+          }
         }
       },
       "reconfigure": {
-        "title": "Change the Hoval gateway",
-        "description": "Change the address of the TTE-GW gateway. Modbus is off by default. On the TopTronic E panel go to Service > TTE-GW > Modbus > Einstellungen, switch \"Aktiv\" on and set \"Mode\" to TCP (not RTU, which is RS485). UnitID on the panel may stay at 0; the gateway still answers on unit id 1. Parity and baud rate only matter for RS485. A fixed IP address for the gateway is recommended.",
+        "title": "Change gateway address",
+        "description": "On the TopTronic E panel, go to Service > TTE-GW > Modbus > Einstellungen. Enable \"Aktiv\" and set \"Mode\" to TCP. RTU is for RS485.",
         "data": {
-          "host": "Host",
-          "port": "Port",
-          "unit_id": "Unit ID"
+          "host": "Gateway address"
         },
         "data_description": {
-          "host": "Hostname or IP address of the TTE-GW gateway.",
-          "port": "Modbus TCP port. The default is 502.",
-          "unit_id": "Modbus unit id of the gateway. It usually answers on unit id 1."
+          "host": "Hostname or IP address of the TTE-GW. A fixed address is recommended."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "data": {
+              "port": "Modbus TCP port",
+              "unit_id": "Unit ID"
+            },
+            "data_description": {
+              "port": "The default port is 502.",
+              "unit_id": "Usually 1, even if the panel shows 0."
+            }
+          }
         }
       },
       "reauth_confirm": {
-        "title": "Re-authenticate Hoval Connect",
-        "description": "Your session has expired. Please re-enter your credentials.",
+        "title": "Sign in again",
+        "description": "Use the same Hoval Connect account you used to set up this entry.",
         "data": {
           "email": "Email",
           "password": "Password"
@@ -84,17 +111,18 @@
     "error": {
       "invalid_auth": "Invalid email or password.",
       "cannot_connect": "Unable to connect to Hoval Connect. Please try again later. The Home Assistant log records which step failed.",
-      "no_plant_access": "Signed in successfully, but the account is not allowed to list any plants (HTTP 403). Check in the Hoval Connect app that the plant is assigned to this account; retrying will not help.",
-      "gateway_blocked": "Hoval's gateway refused this client before the request reached Hoval (HTTP 403). This is not your account, your password or your network — the integration needs an update. See the integration's issue tracker on GitHub.",
+      "no_plant_access": "Hoval accepted your login but denied access to the plant list (HTTP 403). Check in the Hoval Connect app that the plant is assigned to this account.",
+      "gateway_blocked": "Hoval blocked this integration (HTTP 403). The integration needs an update. Check the issue tracker on GitHub.",
       "wrong_account": "The email does not match the account this entry was set up with.",
       "unknown": "An unexpected error occurred.",
       "modbus_cannot_connect": "Could not reach the gateway over Modbus TCP. Check the address and the network connection. The Home Assistant log has details.",
-      "modbus_no_answer": "The gateway is reachable but does not answer Modbus requests. Modbus is most likely still switched off (it is off by default). On the TopTronic E panel go to Service > TTE-GW > Modbus > Einstellungen, switch \"Aktiv\" on and set \"Mode\" to TCP (not RTU, which is RS485). UnitID on the panel may stay at 0; the gateway still answers on unit id 1. Parity and baud rate only matter for RS485. A fixed IP address for the gateway is recommended. The gateway also answers only one Modbus client at a time: if another system (Loxone, a Modbus tool, another entry of this integration) is connected, close it first.",
-      "modbus_no_units": "The gateway answered, but no HomeVent unit responded. Over Modbus, this integration currently supports HomeVent units only. For heating and hot water, use the Hoval Connect cloud account without a Modbus gateway. If you do have a HomeVent, check the unit id (usually 1) and the wiring to the units.",
-      "gateway_in_use": "Another entry of this integration already uses this gateway. The gateway serves only one Modbus client at a time, so a second entry could not get any answers."
+      "modbus_no_answer": "The gateway is reachable but does not answer. It serves only one Modbus client at a time. Disconnect any other client, such as Loxone.\n\nOn the TopTronic E panel, go to Service > TTE-GW > Modbus > Einstellungen. Enable \"Aktiv\" and set \"Mode\" to TCP. RTU is for RS485.",
+      "modbus_no_units": "No HomeVent unit responded. For heating and hot water, choose Cloud. For HomeVent, check the unit ID (usually 1) and the wiring.",
+      "gateway_in_use": "Another entry already uses this gateway. The gateway can serve only one Modbus client at a time.",
+      "missing_host": "Enter the gateway hostname or IP address."
     },
     "abort": {
-      "already_configured": "This account is already configured.",
+      "already_configured": "This account or gateway is already configured. Edit the existing entry instead.",
       "reauth_successful": "Re-authentication successful.",
       "reconfigure_not_supported": "Only local gateway entries can be reconfigured. Change the Modbus gateway of a cloud entry in its options.",
       "reconfigure_successful": "The gateway address was updated."
@@ -103,40 +131,114 @@
   "options": {
     "step": {
       "init": {
-        "title": "Hoval Connect Options",
+        "title": "Connection and controls",
+        "menu_options": {
+          "general": "General settings",
+          "add_gateway": "Add Modbus gateway",
+          "gateway": "Edit Modbus gateway",
+          "disable_modbus": "Disable Modbus"
+        }
+      },
+      "general": {
+        "title": "General settings",
         "data": {
-          "turn_on_mode": "Turn-on mode",
-          "override_duration": "Temporary override duration",
-          "scan_interval": "Polling interval",
-          "modbus_host": "Modbus gateway host",
-          "modbus_port": "Modbus port",
-          "modbus_unit_id": "Modbus unit ID",
-          "modbus_scan_interval": "Modbus polling interval",
-          "modbus_plant_id": "Plant of the Modbus gateway"
+          "turn_on_mode": "Fan program after standby",
+          "override_duration": "Duration of temporary changes"
         },
         "data_description": {
-          "turn_on_mode": "What happens when the fan is turned on from standby.",
-          "override_duration": "How long a manual override (fan speed or temperature) lasts before the time program resumes. 'Until end of current phase' uses the next program phase boundary.",
-          "scan_interval": "How often to poll the Hoval API for updates.",
-          "modbus_host": "Optional. Hostname or IP address of a TTE-GW gateway for local Modbus TCP data. Leave empty to use the cloud only. Modbus is off by default. On the TopTronic E panel go to Service > TTE-GW > Modbus > Einstellungen, switch \"Aktiv\" on and set \"Mode\" to TCP (not RTU, which is RS485). UnitID on the panel may stay at 0; the gateway still answers on unit id 1. Parity and baud rate only matter for RS485. A fixed IP address for the gateway is recommended.",
-          "modbus_port": "Modbus TCP port. The default is 502.",
-          "modbus_unit_id": "Modbus unit id of the gateway. It usually answers on unit id 1.",
-          "modbus_scan_interval": "How often to read the gateway over Modbus (seconds).",
-          "modbus_plant_id": "Which plant of your account the gateway belongs to."
+          "turn_on_mode": "Resume uses the last known weekly program. If none is known, the fan starts week 1.",
+          "override_duration": "Applies to fan speed and heating setpoints. Hot water changes always end at midnight."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "data": {
+              "scan_interval": "Cloud polling interval",
+              "modbus_scan_interval": "Modbus polling interval"
+            }
+          }
         }
+      },
+      "gateway": {
+        "title": "Modbus gateway",
+        "description": "For HomeVent only. Fan speed changes still use the cloud and end automatically.\n\nOn the TopTronic E panel, go to Service > TTE-GW > Modbus > Einstellungen. Enable \"Aktiv\" and set \"Mode\" to TCP. RTU is for RS485.",
+        "data": {
+          "host": "Gateway address",
+          "modbus_plant_id": "Plant"
+        },
+        "data_description": {
+          "host": "Hostname or IP address of the TTE-GW. A fixed address is recommended.",
+          "modbus_plant_id": "Choose the plant connected to this gateway."
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "data": {
+              "port": "Modbus TCP port",
+              "unit_id": "Unit ID",
+              "modbus_scan_interval": "Modbus polling interval"
+            },
+            "data_description": {
+              "port": "The default port is 502.",
+              "unit_id": "Usually 1, even if the panel shows 0."
+            }
+          }
+        }
+      },
+      "disable_modbus": {
+        "title": "Disable Modbus?",
+        "description": "Home Assistant will remove the gateway from this entry and use only the Hoval cloud. Local-only sensors and controls will no longer be available. The gateway itself stays configured."
       }
     },
     "error": {
       "modbus_cannot_connect": "Could not reach the gateway over Modbus TCP. Check the address and the network connection. The Home Assistant log has details.",
-      "modbus_no_answer": "The gateway is reachable but does not answer Modbus requests. Modbus is most likely still switched off (it is off by default). On the TopTronic E panel go to Service > TTE-GW > Modbus > Einstellungen, switch \"Aktiv\" on and set \"Mode\" to TCP (not RTU, which is RS485). UnitID on the panel may stay at 0; the gateway still answers on unit id 1. Parity and baud rate only matter for RS485. A fixed IP address for the gateway is recommended. The gateway also answers only one Modbus client at a time: if another system (Loxone, a Modbus tool, another entry of this integration) is connected, close it first.",
-      "modbus_no_units": "The gateway answered, but no HomeVent unit responded. Over Modbus, this integration currently supports HomeVent units only. For heating and hot water, use the Hoval Connect cloud account without a Modbus gateway. If you do have a HomeVent, check the unit id (usually 1) and the wiring to the units.",
-      "gateway_in_use": "Another entry of this integration already uses this gateway. The gateway serves only one Modbus client at a time, so a second entry could not get any answers."
+      "modbus_no_answer": "The gateway is reachable but does not answer. It serves only one Modbus client at a time. Disconnect any other client, such as Loxone.\n\nOn the TopTronic E panel, go to Service > TTE-GW > Modbus > Einstellungen. Enable \"Aktiv\" and set \"Mode\" to TCP. RTU is for RS485.",
+      "modbus_no_units": "No HomeVent unit responded. For heating and hot water, choose Cloud. For HomeVent, check the unit ID (usually 1) and the wiring.",
+      "gateway_in_use": "Another entry already uses this gateway. The gateway can serve only one Modbus client at a time.",
+      "missing_host": "Enter the gateway hostname or IP address."
+    }
+  },
+  "selector": {
+    "turn_on_mode": {
+      "options": {
+        "resume": "Resume last weekly program",
+        "week1": "Activate week 1",
+        "week2": "Activate week 2"
+      }
+    },
+    "override_duration": {
+      "options": {
+        "end_of_phase": "Until the next program phase",
+        "four_hours": "4 hours",
+        "midnight": "Until midnight"
+      }
+    },
+    "scan_interval": {
+      "options": {
+        "900": "15 minutes",
+        "1800": "30 minutes",
+        "3600": "60 minutes"
+      }
+    },
+    "modbus_scan_interval": {
+      "options": {
+        "10": "10 seconds",
+        "30": "30 seconds",
+        "60": "1 minute",
+        "120": "2 minutes"
+      }
     }
   },
   "entity": {
     "binary_sensor": {
       "plant_online": {
         "name": "Online"
+      },
+      "cloud_connected": {
+        "name": "Cloud connection"
+      },
+      "modbus_connected": {
+        "name": "Modbus connection"
       },
       "plant_error": {
         "name": "Error"
@@ -429,7 +531,55 @@
     },
     "fan": {
       "ventilation": {
-        "name": "Ventilation"
+        "name": "Ventilation",
+        "state_attributes": {
+          "connection_mode": {
+            "name": "Connection mode",
+            "state": {
+              "cloud": "Cloud only",
+              "hybrid": "Cloud and Modbus",
+              "local": "Modbus only"
+            }
+          },
+          "cloud_connected": {
+            "name": "Cloud connected"
+          },
+          "modbus_connected": {
+            "name": "Modbus connected"
+          },
+          "air_volume_actual": {
+            "name": "Actual air volume (%)"
+          },
+          "air_volume_target": {
+            "name": "Target air volume (%)"
+          },
+          "humidity_actual": {
+            "name": "Humidity (%)"
+          },
+          "override_duration": {
+            "name": "Default override duration"
+          },
+          "temporary_change_active": {
+            "name": "Temporary change active"
+          },
+          "temporary_change_end": {
+            "name": "Temporary change ends"
+          },
+          "temporary_change_value": {
+            "name": "Temporary air volume (%)"
+          },
+          "command_status": {
+            "name": "Command status",
+            "state": {
+              "idle": "Idle",
+              "pending": "Applying change",
+              "failed": "Change failed"
+            }
+          },
+          "command_percentage": {
+            "name": "Requested air volume (%)"
+          }
+        }
       }
     },
     "select": {

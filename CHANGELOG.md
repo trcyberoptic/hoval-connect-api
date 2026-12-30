@@ -5,6 +5,36 @@ All notable changes to this integration are listed here. The format follows
 [Semantic Versioning](https://semver.org/). The text of a release's section is also the body of its
 GitHub release (see `.github/workflows/release.yml`).
 
+## [2.3.0] - Unreleased
+
+### How to update
+
+Restart Home Assistant after updating. Existing entries and dashboards keep working.
+To use the optional **Hoval HomeVent** card, add `/hoval_connect/hoval-homevent-card.js` as a
+JavaScript module under **Settings > Dashboards > ⋮ > Resources** and reload your browser.
+Add the card to a dashboard and choose your fan.
+
+**Deutsch** – Die optionale HomeVent-Karte zeigt Luftmenge, Luftfeuchte und Programm.
+Sie unterscheidet zwischen temporären Änderungen und dem Speichern im Konstantbetrieb.
+Zum Einrichten nach dem Neustart unter **Einstellungen > Dashboards > ⋮ > Ressourcen** die
+Adresse oben als JavaScript-Modul hinzufügen, den Browser neu laden und die Karte hinzufügen.
+
+### Added
+
+- HomeVent dashboard card in German and English with separate measured and target values,
+  end time and cancellation of active overrides, and feedback for delayed or failed commands.
+- Separate Cloud and Modbus connection diagnostics for each applicable ventilation circuit.
+  The card shows when Hoval reports the plant offline using the linked plant's Online sensor.
+  Hybrid users can still change programs and turn the fan on or off during a cloud outage.
+
+### Changed
+
+- Setup explains the effects of all three connection modes. Gateway details and polling intervals
+  are under **Advanced**. Cloud accounts have separate actions to add, edit or disable Modbus.
+- General settings and selectable durations, intervals and startup options follow the UI language.
+- The fan checks the route again before sending a delayed speed command and reports a failed write
+  instead of silently reverting on the card.
+
 ## [2.2.4] - 2026-12-29
 
 ### How to update

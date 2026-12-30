@@ -1,0 +1,6 @@
+# Add /hoval_connect/hoval-homevent-card.js once as a JavaScript module in
+# Settings > Dashboards > Resources. Reload the browser, then use this as a
+# manual card. Replace the example ID with the HomeVent fan on your device.
+type: custom:hoval-homevent-card
+entity: fan.hoval_homevent
+name: HomeVent  # Optional. Omit to use the entity's friendly name.

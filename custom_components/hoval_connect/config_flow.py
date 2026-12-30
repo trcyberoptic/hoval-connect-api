@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 
 from .api import HovalApiError, HovalAuthError, HovalConnectApi
 from .compat import HovalOptionsFlowBase
@@ -27,7 +30,6 @@ from .const import (
     CONF_TURN_ON_MODE,
     CONF_UNIT_ID,
     DEFAULT_MODBUS_PORT,
-    DEFAULT_MODBUS_SCAN_INTERVAL,
     DEFAULT_MODBUS_UNIT_ID,
     DEFAULT_OVERRIDE_DURATION,
     DEFAULT_SCAN_INTERVAL,
@@ -154,32 +156,88 @@ def _gateway_in_use(
     return False
 
 
-def _hybrid_gateway_schema(
-    plants: dict[str, str], user_input: dict[str, Any] | None = None
+# The translated selector keys are slugs. Keep the original v4 and legacy
+# strings in entry.options so upgrades and existing installations agree.
+_DURATION_VALUES = {
+    "end_of_phase": DURATION_END_OF_PHASE,
+    "four_hours": DURATION_FOUR_HOURS,
+    "midnight": DURATION_MIDNIGHT,
+}
+_DURATION_KEYS = {value: key for key, value in _DURATION_VALUES.items()}
+
+
+def _select(key: str, choices: list[str]) -> SelectSelector:
+    return SelectSelector(SelectSelectorConfig(options=choices, translation_key=key))
+
+
+def _interval_field(options: Mapping[str, Any], *, modbus: bool) -> dict[Any, Any]:
+    """Select selectors require string values; store integer seconds on save."""
+    if modbus:
+        key = CONF_MODBUS_SCAN_INTERVAL
+        default = get_modbus_scan_interval(options)
+        choices = MODBUS_SCAN_INTERVAL_OPTIONS
+    else:
+        key = CONF_SCAN_INTERVAL
+        default = get_scan_interval(options)
+        choices = SCAN_INTERVAL_OPTIONS
+    return {vol.Required(key, default=str(default)): _select(key, [str(v) for v in choices])}
+
+
+def _gateway_schema(
+    defaults: Mapping[str, Any],
+    plants: dict[str, str] | None = None,
+    *,
+    show_interval: bool = True,
 ) -> vol.Schema:
-    """Gateway form of the hybrid setup; the plant selector only for several plants."""
-    defaults = user_input or {}
-    schema: dict[Any, Any] = {
+    """Share the gateway form across setup, reconfiguration and options."""
+    fields: dict[Any, Any] = {
         vol.Required(CONF_HOST, default=defaults.get(CONF_HOST, "")): str,
+    }
+    if plants and len(plants) > 1:
+        chosen = get_modbus_plant_id(defaults)
+        fields[
+            vol.Required(
+                CONF_MODBUS_PLANT_ID,
+                default=chosen if chosen in plants else next(iter(plants)),
+            )
+        ] = vol.In(plants)
+    advanced: dict[Any, Any] = {
         vol.Required(CONF_PORT, default=defaults.get(CONF_PORT, DEFAULT_MODBUS_PORT)): vol.All(
             vol.Coerce(int), vol.Range(min=1, max=65535)
         ),
         vol.Required(
             CONF_UNIT_ID, default=defaults.get(CONF_UNIT_ID, DEFAULT_MODBUS_UNIT_ID)
         ): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
-        vol.Required(
-            CONF_MODBUS_SCAN_INTERVAL,
-            default=defaults.get(CONF_MODBUS_SCAN_INTERVAL, DEFAULT_MODBUS_SCAN_INTERVAL),
-        ): vol.All(vol.Coerce(int), vol.In(MODBUS_SCAN_INTERVAL_OPTIONS)),
     }
-    if len(plants) > 1:
-        schema[
-            vol.Required(
-                CONF_MODBUS_PLANT_ID,
-                default=defaults.get(CONF_MODBUS_PLANT_ID, next(iter(plants))),
-            )
-        ] = vol.In(plants)
-    return vol.Schema(schema)
+    if show_interval:
+        advanced.update(_interval_field(defaults, modbus=True))
+    fields[vol.Required("advanced", default=dict)] = section(
+        vol.Schema(advanced), {"collapsed": True}
+    )
+    return vol.Schema(fields)
+
+
+def _gateway_values(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Flatten the form only at the UI boundary, keeping persisted keys unchanged."""
+    values = dict(user_input)
+    values.update(values.pop("advanced"))
+    values[CONF_HOST] = values[CONF_HOST].strip()
+    if CONF_MODBUS_SCAN_INTERVAL in values:
+        values[CONF_MODBUS_SCAN_INTERVAL] = int(values[CONF_MODBUS_SCAN_INTERVAL])
+    return values
+
+
+def _gateway_options(values: dict[str, Any], plants: dict[str, str]) -> dict[str, Any]:
+    """Map form values to hybrid options, accepting only a visible, known plant."""
+    result = {
+        CONF_MODBUS_HOST: values[CONF_HOST],
+        CONF_MODBUS_PORT: values[CONF_PORT],
+        CONF_MODBUS_UNIT_ID: values[CONF_UNIT_ID],
+        CONF_MODBUS_SCAN_INTERVAL: values[CONF_MODBUS_SCAN_INTERVAL],
+    }
+    if len(plants) > 1 and values.get(CONF_MODBUS_PLANT_ID) in plants:
+        result[CONF_MODBUS_PLANT_ID] = values[CONF_MODBUS_PLANT_ID]
+    return result
 
 
 def _plant_choices(plants: Any) -> dict[str, str]:
@@ -193,22 +251,6 @@ def _plant_choices(plants: Any) -> dict[str, str]:
 
 def _local_unique_id(host: str, port: int, unit_id: int) -> str:
     return f"modbus:{host.lower()}:{port}:{unit_id}"
-
-
-def _local_schema(
-    host: str = "", port: int = DEFAULT_MODBUS_PORT, unit_id: int = DEFAULT_MODBUS_UNIT_ID
-) -> vol.Schema:
-    return vol.Schema(
-        {
-            vol.Required(CONF_HOST, default=host): str,
-            vol.Required(CONF_PORT, default=port): vol.All(
-                vol.Coerce(int), vol.Range(min=1, max=65535)
-            ),
-            vol.Required(CONF_UNIT_ID, default=unit_id): vol.All(
-                vol.Coerce(int), vol.Range(min=0, max=255)
-            ),
-        }
-    )
 
 
 class HovalConnectConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -301,6 +343,7 @@ class HovalConnectConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="hybrid",
             data_schema=STEP_USER_DATA_SCHEMA,
+            last_step=False,
             errors=errors,
         )
 
@@ -312,53 +355,44 @@ class HovalConnectConfigFlow(ConfigFlow, domain=DOMAIN):
         credentials = self._hybrid_credentials
         plants = self._hybrid_plants
 
-        if user_input is not None:
-            host = str(user_input[CONF_HOST]).strip()
-            port = int(user_input[CONF_PORT])
-            unit_id = int(user_input[CONF_UNIT_ID])
+        values = _gateway_values(user_input) if user_input is not None else {}
+        if values:
+            host, port, unit_id = values[CONF_HOST], values[CONF_PORT], values[CONF_UNIT_ID]
             if not host:
-                error: str | None = "modbus_cannot_connect"
-            elif _gateway_in_use(self._async_current_entries(), host, port):
-                error = "gateway_in_use"
+                errors[CONF_HOST] = "missing_host"
             else:
-                error = await _modbus_error_key(host, port, unit_id)
-            if error is None:
-                # The same keys the options flow writes, defaults included.
-                options: dict[str, Any] = {
-                    CONF_TURN_ON_MODE: DEFAULT_TURN_ON_MODE,
-                    CONF_OVERRIDE_DURATION: DEFAULT_OVERRIDE_DURATION,
-                    CONF_SCAN_INTERVAL: int(DEFAULT_SCAN_INTERVAL.total_seconds()),
-                    CONF_MODBUS_HOST: host,
-                    CONF_MODBUS_PORT: port,
-                    CONF_MODBUS_UNIT_ID: unit_id,
-                    CONF_MODBUS_SCAN_INTERVAL: int(
-                        user_input.get(CONF_MODBUS_SCAN_INTERVAL, DEFAULT_MODBUS_SCAN_INTERVAL)
-                    ),
-                }
-                if len(plants) > 1 and user_input.get(CONF_MODBUS_PLANT_ID) in plants:
-                    options[CONF_MODBUS_PLANT_ID] = user_input[CONF_MODBUS_PLANT_ID]
-                return self.async_create_entry(
-                    title=credentials["email"], data=dict(credentials), options=options
-                )
-            errors["base"] = error
+                if _gateway_in_use(self._async_current_entries(), host, port):
+                    error = "gateway_in_use"
+                else:
+                    error = await _modbus_error_key(host, port, unit_id)
+                if error is None:
+                    return self.async_create_entry(
+                        title=credentials["email"],
+                        data=dict(credentials),
+                        options={
+                            CONF_TURN_ON_MODE: DEFAULT_TURN_ON_MODE,
+                            CONF_OVERRIDE_DURATION: DEFAULT_OVERRIDE_DURATION,
+                            CONF_SCAN_INTERVAL: int(DEFAULT_SCAN_INTERVAL.total_seconds()),
+                            **_gateway_options(values, plants),
+                        },
+                    )
+                errors["base"] = error
 
         return self.async_show_form(
             step_id="hybrid_gateway",
-            data_schema=_hybrid_gateway_schema(plants, user_input),
+            data_schema=_gateway_schema(values, plants),
             errors=errors,
         )
 
     async def async_step_local(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Set up a local-only entry that talks to the TTE-GW over Modbus TCP."""
         errors: dict[str, str] = {}
-        defaults = user_input or {}
+        defaults = _gateway_values(user_input) if user_input is not None else {}
 
         if user_input is not None:
-            host = str(user_input[CONF_HOST]).strip()
-            port = int(user_input[CONF_PORT])
-            unit_id = int(user_input[CONF_UNIT_ID])
+            host, port, unit_id = defaults[CONF_HOST], defaults[CONF_PORT], defaults[CONF_UNIT_ID]
             if not host:
-                errors["base"] = "modbus_cannot_connect"
+                errors[CONF_HOST] = "missing_host"
             else:
                 await self.async_set_unique_id(_local_unique_id(host, port, unit_id))
                 self._abort_if_unique_id_configured()
@@ -375,16 +409,13 @@ class HovalConnectConfigFlow(ConfigFlow, domain=DOMAIN):
                             CONF_PORT: port,
                             CONF_UNIT_ID: unit_id,
                         },
+                        options={CONF_MODBUS_SCAN_INTERVAL: defaults[CONF_MODBUS_SCAN_INTERVAL]},
                     )
                 errors["base"] = error
 
         return self.async_show_form(
             step_id="local",
-            data_schema=_local_schema(
-                defaults.get(CONF_HOST, ""),
-                defaults.get(CONF_PORT, DEFAULT_MODBUS_PORT),
-                defaults.get(CONF_UNIT_ID, DEFAULT_MODBUS_UNIT_ID),
-            ),
+            data_schema=_gateway_schema(defaults),
             errors=errors,
         )
 
@@ -397,15 +428,13 @@ class HovalConnectConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="reconfigure_not_supported")
 
         errors: dict[str, str] = {}
-        defaults = user_input or entry.data
+        defaults = _gateway_values(user_input) if user_input is not None else entry.data
 
         if user_input is not None:
-            host = str(user_input[CONF_HOST]).strip()
-            port = int(user_input[CONF_PORT])
-            unit_id = int(user_input[CONF_UNIT_ID])
+            host, port, unit_id = defaults[CONF_HOST], defaults[CONF_PORT], defaults[CONF_UNIT_ID]
             unique_id = _local_unique_id(host, port, unit_id)
             if not host:
-                errors["base"] = "modbus_cannot_connect"
+                errors[CONF_HOST] = "missing_host"
             elif any(
                 other.unique_id == unique_id and other.entry_id != entry.entry_id
                 for other in self._async_current_entries()
@@ -429,11 +458,7 @@ class HovalConnectConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=_local_schema(
-                defaults.get(CONF_HOST, ""),
-                defaults.get(CONF_PORT, DEFAULT_MODBUS_PORT),
-                defaults.get(CONF_UNIT_ID, DEFAULT_MODBUS_UNIT_ID),
-            ),
+            data_schema=_gateway_schema(defaults, show_interval=False),
             errors=errors,
         )
 
@@ -491,16 +516,6 @@ class HovalConnectConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
-# The frontend submits dict-select keys as strings, hence the coercion.
-_SCAN_INTERVAL_VALIDATOR = vol.All(vol.Coerce(int), vol.In(SCAN_INTERVAL_OPTIONS))
-
-_TURN_ON_CHOICES = {
-    TURN_ON_RESUME: "Resume time program",
-    TURN_ON_WEEK1: "Activate week 1",
-    TURN_ON_WEEK2: "Activate week 2",
-}
-
-
 class HovalConnectOptionsFlow(HovalOptionsFlowBase):
     """Handle options for Hoval Connect."""
 
@@ -513,113 +528,111 @@ class HovalConnectOptionsFlow(HovalOptionsFlowBase):
             return {}
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Manage the options."""
+        """Only cloud accounts can add or remove a local gateway."""
         if is_local_entry(self.config_entry.data):
-            return await self._async_step_local_options(user_input)
-        return await self._async_step_cloud_options(user_input)
+            return await self.async_step_general(user_input)
+        actions = ["general"]
+        if get_modbus_settings({}, self.config_entry.options):
+            actions.extend(["gateway", "disable_modbus"])
+        else:
+            actions.append("add_gateway")
+        return self.async_show_menu(step_id="init", menu_options=actions)
 
-    async def _async_step_local_options(
-        self, user_input: dict[str, Any] | None
+    async def async_step_general(
+        self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """Save behaviour and polling without touching the gateway or plant binding."""
+        stored = self.config_entry.options
+        local = is_local_entry(self.config_entry.data)
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
-        options = self.config_entry.options
-        return self.async_show_form(
-            step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_TURN_ON_MODE, default=get_turn_on_mode(options)): vol.In(
-                        _TURN_ON_CHOICES
-                    ),
-                    vol.Required(
-                        CONF_MODBUS_SCAN_INTERVAL, default=get_modbus_scan_interval(options)
-                    ): vol.All(vol.Coerce(int), vol.In(MODBUS_SCAN_INTERVAL_OPTIONS)),
-                }
+            interval = CONF_MODBUS_SCAN_INTERVAL if local else CONF_SCAN_INTERVAL
+            data = {
+                **stored,
+                CONF_TURN_ON_MODE: user_input[CONF_TURN_ON_MODE],
+                interval: int(user_input["advanced"][interval]),
+            }
+            if not local:
+                data[CONF_OVERRIDE_DURATION] = _DURATION_VALUES[user_input[CONF_OVERRIDE_DURATION]]
+            return self.async_create_entry(title="", data=data)
+
+        fields: dict[Any, Any] = {
+            vol.Required(CONF_TURN_ON_MODE, default=get_turn_on_mode(stored)): _select(
+                CONF_TURN_ON_MODE, [TURN_ON_RESUME, TURN_ON_WEEK1, TURN_ON_WEEK2]
             ),
+        }
+        if not local:
+            fields[
+                vol.Required(
+                    CONF_OVERRIDE_DURATION, default=_DURATION_KEYS[get_override_duration(stored)]
+                )
+            ] = _select(CONF_OVERRIDE_DURATION, list(_DURATION_VALUES))
+        fields[vol.Required("advanced", default=dict)] = section(
+            vol.Schema(_interval_field(stored, modbus=local)), {"collapsed": True}
+        )
+        return self.async_show_form(step_id="general", data_schema=vol.Schema(fields))
+
+    async def async_step_add_gateway(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Use the same form for adding a new gateway and editing an existing one."""
+        return await self.async_step_gateway(user_input)
+
+    async def async_step_gateway(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Probe a changed address only. Preserve bindings when no plant list is loaded."""
+        plants = self._plant_choices()
+        stored = self.config_entry.options
+        current = get_modbus_settings({}, stored)
+        errors: dict[str, str] = {}
+        if user_input is None:
+            values = {
+                CONF_HOST: current.host if current else "",
+                CONF_PORT: current.port if current else DEFAULT_MODBUS_PORT,
+                CONF_UNIT_ID: current.unit_id if current else DEFAULT_MODBUS_UNIT_ID,
+                CONF_MODBUS_SCAN_INTERVAL: get_modbus_scan_interval(stored),
+                CONF_MODBUS_PLANT_ID: get_modbus_plant_id(stored),
+            }
+        else:
+            values = _gateway_values(user_input)
+            host, port, unit_id = values[CONF_HOST], values[CONF_PORT], values[CONF_UNIT_ID]
+            if not host:
+                errors[CONF_HOST] = "missing_host"
+            elif ModbusSettings(host, port, unit_id) != current:
+                if _gateway_in_use(
+                    self.hass.config_entries.async_entries(DOMAIN),
+                    host,
+                    port,
+                    exclude_entry_id=self.config_entry.entry_id,
+                ):
+                    errors["base"] = "gateway_in_use"
+                else:
+                    async with _paused_gateway(self.config_entry):
+                        error = await _modbus_error_key(host, port, unit_id)
+                    if error:
+                        errors["base"] = error
+            if not errors:
+                return self.async_create_entry(
+                    title="", data={**stored, **_gateway_options(values, plants)}
+                )
+
+        return self.async_show_form(
+            step_id="gateway", data_schema=_gateway_schema(values, plants), errors=errors
         )
 
-    async def _async_step_cloud_options(
-        self, user_input: dict[str, Any] | None
+    async def async_step_disable_modbus(
+        self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        plants = self._plant_choices()
-        show_plants = len(plants) > 1
-        errors: dict[str, str] = {}
-        stored: Any = self.config_entry.options
-
-        if user_input is not None:
-            data = dict(user_input)
-            host = str(data.get(CONF_MODBUS_HOST) or "").strip()
-            data[CONF_MODBUS_HOST] = host
-            # Take a plant from the form only when the selector was shown;
-            # otherwise (single plant, or entry not loaded) keep the stored
-            # binding so saving cannot silently unbind Modbus.
-            if not show_plants:
-                data.pop(CONF_MODBUS_PLANT_ID, None)
-                kept = get_modbus_plant_id(self.config_entry.options)
-                if kept:
-                    data[CONF_MODBUS_PLANT_ID] = kept
-            if not host:
-                return self.async_create_entry(title="", data=data)
-            port = int(data.get(CONF_MODBUS_PORT, DEFAULT_MODBUS_PORT))
-            unit_id = int(data.get(CONF_MODBUS_UNIT_ID, DEFAULT_MODBUS_UNIT_ID))
-            # Probe only a changed address. The probe opens a second connection
-            # next to the running entry's: with the gateway briefly offline, or
-            # if it accepts one client only, unrelated options could not be saved.
-            if ModbusSettings(host, port, unit_id) == get_modbus_settings(
-                {}, self.config_entry.options
-            ):
-                return self.async_create_entry(title="", data=data)
-            if _gateway_in_use(
-                self.hass.config_entries.async_entries(DOMAIN),
-                host,
-                port,
-                exclude_entry_id=self.config_entry.entry_id,
-            ):
-                error = "gateway_in_use"
-            else:
-                async with _paused_gateway(self.config_entry):
-                    error = await _modbus_error_key(host, port, unit_id)
-            if error is None:
-                return self.async_create_entry(title="", data=data)
-            errors["base"] = error
-            stored = data
-
-        modbus = get_modbus_settings({}, stored)
-        schema: dict[Any, Any] = {
-            vol.Required(CONF_TURN_ON_MODE, default=get_turn_on_mode(stored)): vol.In(
-                _TURN_ON_CHOICES
-            ),
-            vol.Required(CONF_OVERRIDE_DURATION, default=get_override_duration(stored)): vol.In(
-                {
-                    DURATION_END_OF_PHASE: "Until end of current phase",
-                    DURATION_FOUR_HOURS: "4 hours",
-                    DURATION_MIDNIGHT: "Until midnight",
-                }
-            ),
-            vol.Required(CONF_SCAN_INTERVAL, default=get_scan_interval(stored)): (
-                _SCAN_INTERVAL_VALIDATOR
-            ),
-            # suggested_value, not default: clearing the field must disable Modbus.
-            vol.Optional(
-                CONF_MODBUS_HOST,
-                description={"suggested_value": modbus.host if modbus else ""},
-            ): str,
-            vol.Required(
-                CONF_MODBUS_PORT, default=modbus.port if modbus else DEFAULT_MODBUS_PORT
-            ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
-            vol.Required(
-                CONF_MODBUS_UNIT_ID, default=modbus.unit_id if modbus else DEFAULT_MODBUS_UNIT_ID
-            ): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
-            vol.Required(
-                CONF_MODBUS_SCAN_INTERVAL, default=get_modbus_scan_interval(stored)
-            ): vol.All(vol.Coerce(int), vol.In(MODBUS_SCAN_INTERVAL_OPTIONS)),
-        }
-        if show_plants:
-            chosen = get_modbus_plant_id(stored)
-            schema[
-                vol.Required(
-                    CONF_MODBUS_PLANT_ID,
-                    default=chosen if chosen in plants else next(iter(plants)),
-                )
-            ] = vol.In(plants)
-        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema), errors=errors)
+        """Require confirmation before switching a hybrid entry back to cloud only."""
+        if user_input is None:
+            return self.async_show_form(step_id="disable_modbus", data_schema=vol.Schema({}))
+        data = dict(self.config_entry.options)
+        for key in (
+            CONF_MODBUS_HOST,
+            CONF_MODBUS_PORT,
+            CONF_MODBUS_UNIT_ID,
+            CONF_MODBUS_SCAN_INTERVAL,
+            CONF_MODBUS_PLANT_ID,
+        ):
+            data.pop(key, None)
+        return self.async_create_entry(title="", data=data)

@@ -18,6 +18,8 @@ ha_mock = MagicMock()
 sys.modules.setdefault("homeassistant", ha_mock)
 sys.modules.setdefault("homeassistant.config_entries", ha_mock)
 sys.modules.setdefault("homeassistant.const", ha_mock)
+sys.modules.setdefault("homeassistant.data_entry_flow", ha_mock)
+sys.modules.setdefault("homeassistant.helpers.selector", ha_mock)
 sys.modules.setdefault("homeassistant.core", ha_mock)
 sys.modules.setdefault("homeassistant.exceptions", ha_mock)
 sys.modules.setdefault("homeassistant.helpers", ha_mock)
@@ -30,14 +32,6 @@ sys.modules.setdefault("homeassistant.util.dt", ha_mock)
 
 from custom_components.hoval_connect.api import HovalApiError  # noqa: E402
 from custom_components.hoval_connect.config_flow import _api_error_key  # noqa: E402
-from custom_components.hoval_connect.const import SCAN_INTERVAL_OPTIONS  # noqa: E402
-
-
-def _scan_interval_schema() -> vol.Schema:
-    """Mirror of the options-flow scan_interval validator (config_flow.py)."""
-    return vol.Schema(
-        {vol.Required("scan_interval"): vol.All(vol.Coerce(int), vol.In(SCAN_INTERVAL_OPTIONS))}
-    )
 
 
 class TestApiErrorKey:
@@ -73,40 +67,6 @@ class TestApiErrorKey:
     def test_missing_status_stays_cannot_connect(self):
         """Transport failures carry no status and really are connection problems."""
         assert _api_error_key(HovalApiError("boom")) == "cannot_connect"
-
-
-class TestScanIntervalSchema:
-    """The HA frontend submits dict-select keys as STRINGS ("900"), not ints."""
-
-    def test_string_from_frontend_is_coerced_and_accepted(self):
-        result = _scan_interval_schema()({"scan_interval": "900"})
-        assert result["scan_interval"] == 900
-        assert isinstance(result["scan_interval"], int)
-
-    def test_int_value_accepted(self):
-        assert _scan_interval_schema()({"scan_interval": 1800})["scan_interval"] == 1800
-
-    def test_unknown_value_rejected(self):
-        with pytest_raises_invalid():
-            _scan_interval_schema()({"scan_interval": "45"})
-
-
-def pytest_raises_invalid():
-    import pytest
-
-    return pytest.raises(vol.Invalid)
-
-
-class TestOptionsFlowSourceContract:
-    """config_flow.py must coerce the frontend string before vol.In."""
-
-    def test_scan_interval_uses_coerce(self):
-        import pathlib
-
-        src = pathlib.Path("custom_components/hoval_connect/config_flow.py").read_text(
-            encoding="utf-8"
-        )
-        assert "vol.All(vol.Coerce(int), vol.In(SCAN_INTERVAL_OPTIONS))" in src
 
 
 # ---------------------------------------------------------------------------
@@ -175,11 +135,33 @@ class _FakeConfigFlow:
 
 
 class _FakeOptionsFlow:
+    def async_show_menu(self, *, step_id, menu_options, **kw):
+        return {"type": "menu", "step_id": step_id, "menu_options": menu_options}
+
     def async_show_form(self, *, step_id, data_schema=None, errors=None, **kw):
         return {"type": "form", "step_id": step_id, "data_schema": data_schema, "errors": errors}
 
     def async_create_entry(self, *, title, data):
         return {"type": "create_entry", "title": title, "data": data}
+
+
+class _Section:
+    """Match Home Assistant's nested section validation and expose UI metadata."""
+
+    def __init__(self, schema, options):
+        self.schema = schema
+        self.options = options
+
+    def __call__(self, value):
+        return self.schema(value)
+
+
+class _Select:
+    def __init__(self, config):
+        self.config = config
+
+    def __call__(self, value):
+        return vol.In(self.config["options"])(value)
 
 
 @pytest.fixture
@@ -197,9 +179,16 @@ def flow_mod(monkeypatch):
     fake_session.async_get_clientsession = lambda hass: object()
     fake_dr = ModuleType("homeassistant.helpers.device_registry")
     fake_dr.DeviceInfo = dict
+    fake_def = ModuleType("homeassistant.data_entry_flow")
+    fake_def.section = _Section
+    fake_selector = ModuleType("homeassistant.helpers.selector")
+    fake_selector.SelectSelectorConfig = dict
+    fake_selector.SelectSelector = _Select
     for name, mod in (
         ("homeassistant", ModuleType("homeassistant")),
         ("homeassistant.config_entries", fake_ce),
+        ("homeassistant.data_entry_flow", fake_def),
+        ("homeassistant.helpers.selector", fake_selector),
         ("homeassistant.helpers", ModuleType("homeassistant.helpers")),
         ("homeassistant.helpers.aiohttp_client", fake_session),
         ("homeassistant.helpers.device_registry", fake_dr),
@@ -277,10 +266,21 @@ def test_cloud_step_keeps_existing_behaviour(flow_mod, monkeypatch):
     assert result["data"] == {"email": "A@B.c", "password": "pw"}
 
 
+def _submit_gateway(step, host, **advanced):
+    """Submit the real form, including any defaults in the collapsed section."""
+    form = _run(step())
+    values = form["data_schema"]({"host": host, "advanced": advanced})
+    return _run(step(values))
+
+
 def test_local_step_creates_entry_when_units_found(flow_mod):
     flow = _flow(flow_mod)
-    assert _run(flow.async_step_local())["step_id"] == "local"
-    result = _run(flow.async_step_local({"host": "gw.local", "port": 502, "unit_id": 1}))
+    form = _run(flow.async_step_local())
+    assert form["step_id"] == "local"
+    assert list(form["data_schema"].schema) == ["host", "advanced"]
+    assert form["data_schema"].schema["advanced"].options == {"collapsed": True}
+    result = _run(flow.async_step_local(form["data_schema"]({"host": "gw.local"})))
+    assert result["options"] == {"modbus_scan_interval": 30}
     assert result["type"] == "create_entry"
     assert result["data"] == {"mode": "local", "host": "gw.local", "port": 502, "unit_id": 1}
     assert result["unique_id"] == "modbus:gw.local:502:1"
@@ -290,7 +290,7 @@ def test_local_step_creates_entry_when_units_found(flow_mod):
 
 def test_local_step_no_units(flow_mod):
     flow_mod.state.discover = []
-    result = _run(_flow(flow_mod).async_step_local({"host": "gw", "port": 502, "unit_id": 1}))
+    result = _submit_gateway(_flow(flow_mod).async_step_local, "gw", port=502, unit_id=1)
     assert result["type"] == "form"
     assert result["errors"] == {"base": "modbus_no_units"}
     assert flow_mod.state.closed == 1
@@ -303,25 +303,25 @@ def test_local_step_cannot_connect(flow_mod, kind):
         "os": OSError("down"),
         "timeout": TimeoutError(),
     }[kind]
-    result = _run(_flow(flow_mod).async_step_local({"host": "gw", "port": 502, "unit_id": 1}))
+    result = _submit_gateway(_flow(flow_mod).async_step_local, "gw", port=502, unit_id=1)
     assert result["errors"] == {"base": "modbus_cannot_connect"}
     assert flow_mod.state.closed == 1
 
 
 def test_local_step_no_answer_when_connected_but_timing_out(flow_mod):
     flow_mod.state.discover = flow_mod.modbus_error("timed out", no_answer=True)
-    result = _run(_flow(flow_mod).async_step_local({"host": "gw", "port": 502, "unit_id": 1}))
+    result = _submit_gateway(_flow(flow_mod).async_step_local, "gw", port=502, unit_id=1)
     assert result["errors"] == {"base": "modbus_no_answer"}
     assert flow_mod.state.closed == 1
 
 
 def test_local_step_duplicate_aborts(flow_mod):
     first = _flow(flow_mod)
-    created = _run(first.async_step_local({"host": "GW.local", "port": 502, "unit_id": 1}))
+    created = _submit_gateway(first.async_step_local, "GW.local", port=502, unit_id=1)
     second = _flow(flow_mod)
     second.entries = [SimpleNamespace(unique_id=created["unique_id"])]
     with pytest.raises(_Abort) as exc:
-        _run(second.async_step_local({"host": "gw.LOCAL", "port": 502, "unit_id": 1}))
+        _submit_gateway(second.async_step_local, "gw.LOCAL", port=502, unit_id=1)
     assert exc.value.reason == "already_configured"
 
 
@@ -335,7 +335,7 @@ def test_reconfigure_local_updates_host(flow_mod):
     flow.entries = [flow.reconfigure_entry]
     form = _run(flow.async_step_reconfigure())
     assert form["type"] == "form" and form["step_id"] == "reconfigure"
-    result = _run(flow.async_step_reconfigure({"host": "new", "port": 503, "unit_id": 2}))
+    result = _submit_gateway(flow.async_step_reconfigure, "new", port=503, unit_id=2)
     assert result["reason"] == "reconfigure_successful"
     assert result["unique_id"] == "modbus:new:503:2"
     assert result["data_updates"] == {"host": "new", "port": 503, "unit_id": 2}
@@ -351,7 +351,7 @@ def test_reconfigure_rejects_address_of_another_entry(flow_mod):
     other = SimpleNamespace(entry_id="e2", unique_id="modbus:new:502:1", data={})
     flow.reconfigure_entry = mine
     flow.entries = [mine, other]
-    result = _run(flow.async_step_reconfigure({"host": "new", "port": 502, "unit_id": 1}))
+    result = _submit_gateway(flow.async_step_reconfigure, "new", port=502, unit_id=1)
     assert result["type"] == "abort" and result["reason"] == "already_configured"
 
 
@@ -387,88 +387,157 @@ def _schema_keys(form):
     return {str(k) for k in form["data_schema"].schema}
 
 
-def test_cloud_options_accept_empty_modbus_host(flow_mod):
+@pytest.mark.parametrize(
+    ("stored", "actions"),
+    [
+        ({}, ["general", "add_gateway"]),
+        ({"modbus_host": "gw"}, ["general", "gateway", "disable_modbus"]),
+    ],
+)
+def test_options_menu_matches_current_mode(flow_mod, stored, actions):
+    flow = _options_flow(flow_mod, _CLOUD, options=stored)
+    menu = _run(flow.async_step_init())
+    assert menu == {"type": "menu", "step_id": "init", "menu_options": actions}
+    for action in actions:
+        assert _run(getattr(flow, f"async_step_{action}")())["type"] == "form"
+
+
+def test_cloud_options_do_not_show_gateway_fields_or_probe_it(flow_mod):
     flow = _options_flow(flow_mod, _CLOUD)
-    user_input = {
+    form = _run(flow.async_step_general())
+    assert _schema_keys(form) == {"turn_on_mode", "override_duration", "advanced"}
+    assert form["data_schema"].schema["advanced"].options == {"collapsed": True}
+    result = _run(flow.async_step_general(form["data_schema"]({})))
+    assert result["data"] == {
         "turn_on_mode": "resume",
         "override_duration": "endOfPhase",
         "scan_interval": 900,
-        "modbus_host": "",
     }
-    result = _run(flow.async_step_init(user_input))
-    assert result["type"] == "create_entry"
-    assert result["data"]["modbus_host"] == ""
-    assert flow_mod.state.created == []  # no validation without a host
+    assert flow_mod.state.created == []
 
 
 def test_cloud_options_validate_modbus(flow_mod):
-    flow = _options_flow(flow_mod, _CLOUD)
-    user_input = {
-        "turn_on_mode": "resume",
-        "override_duration": "endOfPhase",
-        "scan_interval": 900,
-        "modbus_host": " gw.local ",
-        "modbus_port": 502,
-        "modbus_unit_id": 1,
-    }
+    flow = _options_flow(flow_mod, _CLOUD, options={"scan_interval": 1800})
+    form = _run(flow.async_step_add_gateway())
+    assert list(form["data_schema"].schema) == ["host", "advanced"]
+    assert form["data_schema"].schema["advanced"].options == {"collapsed": True}
+    user_input = form["data_schema"](
+        {
+            "host": " gw.local ",
+            "advanced": {"port": "1502", "unit_id": "0", "modbus_scan_interval": "120"},
+        }
+    )
     flow_mod.state.discover = []
-    result = _run(flow.async_step_init(dict(user_input)))
+    result = _run(flow.async_step_gateway(user_input))
     assert result["type"] == "form" and result["errors"] == {"base": "modbus_no_units"}
+    assert result["data_schema"]({}) == {**user_input, "host": "gw.local"}
     flow_mod.state.discover = [520]
-    result = _run(flow.async_step_init(dict(user_input)))
+    result = _run(flow.async_step_gateway(result["data_schema"]({})))
     assert result["type"] == "create_entry"
-    assert result["data"]["modbus_host"] == "gw.local"
+    assert result["data"] == {
+        "scan_interval": 1800,
+        "modbus_host": "gw.local",
+        "modbus_port": 1502,
+        "modbus_unit_id": 0,
+        "modbus_scan_interval": 120,
+    }
     assert flow_mod.state.closed == 2
 
 
+def test_empty_gateway_address_shows_field_error_without_disabling_modbus(flow_mod):
+    flow = _options_flow(flow_mod, _CLOUD, options=dict(_STORED_GATEWAY))
+    result = _submit_gateway(flow.async_step_gateway, "  ")
+    assert result["errors"] == {"host": "missing_host"}
+    assert flow.config_entry.options == _STORED_GATEWAY
+    assert flow_mod.state.created == []
+
+
+def test_disable_modbus_requires_confirmation_and_keeps_general_settings(flow_mod):
+    stored = {**_STORED_GATEWAY, "modbus_plant_id": "P2", "unrelated": 1}
+    flow = _options_flow(flow_mod, _CLOUD, options=stored)
+    confirm = _run(flow.async_step_disable_modbus())
+    assert confirm["type"] == "form" and confirm["step_id"] == "disable_modbus"
+    assert stored["modbus_host"] == "gw.local"
+    result = _run(flow.async_step_disable_modbus(confirm["data_schema"]({})))
+    assert result["data"] == {k: v for k, v in stored.items() if not k.startswith("modbus_")}
+    assert flow_mod.state.created == []
+
+
 def test_cloud_options_plant_selector_only_with_several_plants(flow_mod):
-    one = _run(_options_flow(flow_mod, _CLOUD, plants={"p1": "Home"}).async_step_init())
-    assert "modbus_plant_id" not in _schema_keys(one)
-    none = _run(_options_flow(flow_mod, _CLOUD).async_step_init())
-    assert "modbus_plant_id" not in _schema_keys(none)
+    for plants in (None, {"p1": "Home"}):
+        flow = _options_flow(flow_mod, _CLOUD, plants=plants)
+        assert "modbus_plant_id" not in _schema_keys(_run(flow.async_step_gateway()))
+        assert "modbus_plant_id" not in _submit_gateway(flow.async_step_gateway, "gw")["data"]
     flow = _options_flow(flow_mod, _CLOUD, plants={"p1": "Home", "p2": "Cabin"})
-    many = _run(flow.async_step_init())
-    assert "modbus_plant_id" in _schema_keys(many)
-    # Without a selector the value is never stored.
-    result = _run(
-        _options_flow(flow_mod, _CLOUD, plants={"p1": "Home"}).async_step_init(
-            {
-                "turn_on_mode": "resume",
-                "override_duration": "endOfPhase",
-                "scan_interval": 900,
-                "modbus_host": "",
-            }
-        )
-    )
-    assert "modbus_plant_id" not in result["data"]
+    form = _run(flow.async_step_gateway())
+    assert list(form["data_schema"].schema) == ["host", "modbus_plant_id", "advanced"]
+    user_input = form["data_schema"]({"host": "gw", "modbus_plant_id": "p2"})
+    assert _run(flow.async_step_gateway(user_input))["data"]["modbus_plant_id"] == "p2"
 
 
 def test_local_options_offer_turn_on_mode_and_modbus_interval_only(flow_mod):
     local = {"mode": "local", "host": "gw", "port": 502, "unit_id": 1}
-    form = _run(_options_flow(flow_mod, local).async_step_init())
-    assert _schema_keys(form) == {"turn_on_mode", "modbus_scan_interval"}
-    result = _run(
-        _options_flow(flow_mod, local).async_step_init(
-            {"turn_on_mode": "week1", "modbus_scan_interval": 60}
-        )
+    flow = _options_flow(flow_mod, local)
+    form = _run(flow.async_step_init())
+    assert form["step_id"] == "general"
+    assert _schema_keys(form) == {"turn_on_mode", "advanced"}
+    user_input = form["data_schema"](
+        {"turn_on_mode": "week1", "advanced": {"modbus_scan_interval": "60"}}
     )
+    result = _run(flow.async_step_general(user_input))
     assert result["data"] == {"turn_on_mode": "week1", "modbus_scan_interval": 60}
     assert flow_mod.state.created == []
 
 
-def test_cloud_options_keep_stored_plant_binding_when_selector_hidden(flow_mod):
-    flow = _options_flow(flow_mod, _CLOUD, options={"modbus_plant_id": "P2"})  # not loaded
-    result = _run(
-        flow.async_step_init(
-            {
-                "turn_on_mode": "resume",
-                "override_duration": "endOfPhase",
-                "scan_interval": 900,
-                "modbus_host": "",
-            }
-        )
-    )
-    assert result["data"]["modbus_plant_id"] == "P2"
+@pytest.mark.parametrize("plants", [None, {"P1": "Home"}])
+def test_cloud_options_keep_stored_plant_binding_when_selector_hidden(flow_mod, plants):
+    stored = {**_STORED_GATEWAY, "modbus_plant_id": "P2"}
+    flow = _options_flow(flow_mod, _CLOUD, options=stored, plants=plants)
+    result = _submit_gateway(flow.async_step_gateway, "new.local")
+    assert result["data"] == {**stored, "modbus_host": "new.local"}
+
+
+@pytest.mark.parametrize(
+    ("duration", "slug"),
+    [("FOUR", "four_hours"), ("MIDNIGHT", "midnight"), ("endOfPhase", "end_of_phase")],
+)
+@pytest.mark.parametrize("interval", [900, "1800", 3600])
+def test_translated_choices_round_trip_saved_values(flow_mod, duration, slug, interval):
+    stored = {
+        **_STORED_GATEWAY,
+        "turn_on_mode": "week2",
+        "override_duration": duration,
+        "scan_interval": interval,
+    }
+    flow = _options_flow(flow_mod, _CLOUD, options=stored)
+    form = _run(flow.async_step_general())
+    defaults = form["data_schema"]({})
+    assert defaults == {
+        "turn_on_mode": "week2",
+        "override_duration": slug,
+        "advanced": {"scan_interval": str(interval)},
+    }
+    result = _run(flow.async_step_general(defaults))
+    assert result["data"] == {**stored, "scan_interval": int(interval)}
+    assert isinstance(result["data"]["scan_interval"], int)
+    assert flow_mod.state.created == []
+
+
+def test_invalid_intervals_and_addresses_are_rejected_by_forms(flow_mod):
+    flow = _options_flow(flow_mod, _CLOUD)
+    general = _run(flow.async_step_general())
+    with pytest.raises(vol.Invalid):
+        general["data_schema"]({"advanced": {"scan_interval": "45"}})
+    gateway = _run(flow.async_step_gateway())
+    for invalid in (
+        {"port": 0},
+        {"port": 65536},
+        {"unit_id": -1},
+        {"unit_id": 256},
+        {"modbus_scan_interval": "45"},
+    ):
+        with pytest.raises(vol.Invalid):
+            gateway["data_schema"]({"host": "gw", "advanced": invalid})
 
 
 def test_options_flow_error_keys_are_translated_in_options_error():
@@ -515,10 +584,9 @@ def test_cloud_options_unchanged_gateway_is_not_probed(flow_mod):
     with the gateway briefly offline (or allowing one client) saving would fail."""
     flow = _options_flow(flow_mod, _CLOUD, options=dict(_STORED_GATEWAY))
     flow_mod.state.discover = flow_mod.modbus_error("gateway offline")
-    user_input = {**_STORED_GATEWAY, "scan_interval": 1800, "modbus_host": " gw.local "}
-    result = _run(flow.async_step_init(user_input))
+    result = _submit_gateway(flow.async_step_gateway, " gw.local ", modbus_scan_interval="60")
     assert result["type"] == "create_entry"
-    assert result["data"]["scan_interval"] == 1800
+    assert result["data"]["modbus_scan_interval"] == 60
     assert result["data"]["modbus_host"] == "gw.local"
     assert flow_mod.state.created == []
 
@@ -526,15 +594,15 @@ def test_cloud_options_unchanged_gateway_is_not_probed(flow_mod):
 @pytest.mark.parametrize(
     ("change", "probed"),
     [
-        ({"modbus_host": "gw2.local"}, ("gw2.local", 502, 1)),
-        ({"modbus_port": 1502}, ("gw.local", 1502, 1)),
-        ({"modbus_unit_id": 0}, ("gw.local", 502, 0)),
+        ({"host": "gw2.local"}, ("gw2.local", 502, 1)),
+        ({"port": 1502}, ("gw.local", 1502, 1)),
+        ({"unit_id": 0}, ("gw.local", 502, 0)),
     ],
 )
 def test_cloud_options_changed_gateway_is_probed(flow_mod, change, probed):
     flow = _options_flow(flow_mod, _CLOUD, options=dict(_STORED_GATEWAY))
     flow_mod.state.discover = []
-    result = _run(flow.async_step_init({**_STORED_GATEWAY, **change}))
+    result = _submit_gateway(flow.async_step_gateway, **{"host": "gw.local", **change})
     assert result["errors"] == {"base": "modbus_no_units"}
     assert flow_mod.state.created == [probed]
 
@@ -542,7 +610,10 @@ def test_cloud_options_changed_gateway_is_probed(flow_mod, change, probed):
 # --- Hybrid setup: cloud login, then the Modbus gateway --------------------------
 
 _HYBRID_LOGIN = {"email": "A@B.c", "password": "pw"}
-_HYBRID_GATEWAY = {"host": " gw.local ", "port": 502, "unit_id": 1, "modbus_scan_interval": 60}
+_HYBRID_GATEWAY = {
+    "host": " gw.local ",
+    "advanced": {"port": 502, "unit_id": 1, "modbus_scan_interval": "60"},
+}
 _TWO_PLANTS = [
     {"plantExternalId": "P1", "description": "House"},
     {"plantExternalId": "P2", "description": "Cabin"},
@@ -592,8 +663,10 @@ def test_hybrid_options_are_keys_the_options_flow_writes(flow_mod, monkeypatch):
     _hybrid_api(monkeypatch, flow_mod)
     flow, _ = _hybrid_to_gateway(flow_mod)
     options = _run(flow.async_step_hybrid_gateway(_HYBRID_GATEWAY))["options"]
-    form = _run(_options_flow(flow_mod, _CLOUD).async_step_init())
-    assert set(options) <= _schema_keys(form)
+    editor = _options_flow(flow_mod, _CLOUD, options=options)
+    form = _run(editor.async_step_gateway())
+    saved = _run(editor.async_step_gateway(form["data_schema"]({})))
+    assert saved["data"] == options
 
 
 @pytest.mark.parametrize(
@@ -741,8 +814,8 @@ def test_hybrid_gateway_error_keeps_the_entered_values(flow_mod, monkeypatch):
     _hybrid_api(monkeypatch, flow_mod)
     flow_mod.state.discover = []
     flow, _ = _hybrid_to_gateway(flow_mod)
-    result = _run(flow.async_step_hybrid_gateway({**_HYBRID_GATEWAY, "port": 1502}))
-    assert result["data_schema"]({"host": "x"})["port"] == 1502
+    result = _submit_gateway(flow.async_step_hybrid_gateway, "gw.local", port=1502)
+    assert result["data_schema"]({"host": "x"})["advanced"]["port"] == 1502
 
 
 def test_hybrid_two_plants_show_and_store_the_selector(flow_mod, monkeypatch):
@@ -785,7 +858,12 @@ def test_hybrid_steps_and_error_keys_are_translated(name):
     assert set(steps["user"]["menu_options"]) == {"cloud", "hybrid", "local"}
     assert set(steps["hybrid"]["data"]) == {"email", "password"}
     gateway = steps["hybrid_gateway"]
-    expected = {"host", "port", "unit_id", "modbus_scan_interval", "modbus_plant_id"}
+    expected = {"host", "modbus_plant_id"}
+    assert set(gateway["sections"]["advanced"]["data"]) == {
+        "port",
+        "unit_id",
+        "modbus_scan_interval",
+    }
     assert set(gateway["data"]) == expected
     assert set(gateway["data_description"]) == expected
     for scope in (data["config"]["error"], data["options"]["error"]):
@@ -797,6 +875,50 @@ def test_en_mirrors_strings():
 
 
 @pytest.mark.parametrize("name", _FILES)
+def test_menu_actions_and_form_choices_have_translations(flow_mod, name):
+    """Check the actual schema keys, including choices inside collapsed sections."""
+    translations = _translation(name)
+    steps = translations["options"]["step"]
+    flow = _options_flow(flow_mod, _CLOUD, plants={"p1": "Home", "p2": "Cabin"})
+    hybrid = _options_flow(flow_mod, _CLOUD, options=_STORED_GATEWAY)
+    local = _options_flow(flow_mod, {"mode": "local", "host": "gw"})
+    actions = set(_run(flow.async_step_init())["menu_options"])
+    actions.update(_run(hybrid.async_step_init())["menu_options"])
+    assert actions == set(steps["init"]["menu_options"])
+    assert steps["disable_modbus"]["description"]
+    assert translations["options"]["error"]["missing_host"]
+    assert translations["config"]["error"]["missing_host"]
+    keys = set()
+    for form in (
+        _run(flow.async_step_general()),
+        _run(flow.async_step_add_gateway()),
+        _run(local.async_step_init()),
+    ):
+        step = steps[form["step_id"]]
+        schema = form["data_schema"].schema
+        assert set(schema) - {"advanced"} <= set(step["data"])
+        advanced = schema["advanced"].schema.schema
+        assert set(advanced) <= set(step["sections"]["advanced"]["data"])
+        for field, selector in {**schema, **advanced}.items():
+            if isinstance(selector, _Select):
+                key = selector.config["translation_key"]
+                assert key == field
+                labels = translations["selector"][key]["options"]
+                assert set(labels) == set(selector.config["options"])
+                assert all(labels.values())
+                keys.add(key)
+    assert keys == {"turn_on_mode", "override_duration", "scan_interval", "modbus_scan_interval"}
+
+
+def test_german_choices_are_localized():
+    german = _translation("translations/de.json")["selector"]
+    assert german["turn_on_mode"]["options"]["resume"] == "Letztes Wochenprogramm fortsetzen"
+    assert german["override_duration"]["options"]["four_hours"] == "4 Stunden"
+    assert german["scan_interval"]["options"]["900"] == "15 Minuten"
+    assert german["modbus_scan_interval"]["options"]["30"] == "30 Sekunden"
+
+
+@pytest.mark.parametrize("name", _FILES)
 def test_activation_hint_is_in_every_modbus_setup_text(name):
     data = _translation(name)
     on, mode = ("«Aktiv»", "«Mode»") if name.endswith("de.json") else ('"Aktiv"', '"Mode"')
@@ -804,7 +926,7 @@ def test_activation_hint_is_in_every_modbus_setup_text(name):
         data["config"]["step"]["local"]["description"],
         data["config"]["step"]["reconfigure"]["description"],
         data["config"]["step"]["hybrid_gateway"]["description"],
-        data["options"]["step"]["init"]["data_description"]["modbus_host"],
+        data["options"]["step"]["gateway"]["description"],
         data["config"]["error"]["modbus_no_answer"],
         data["options"]["error"]["modbus_no_answer"],
     ]
@@ -844,7 +966,7 @@ _LOCAL_OTHER = _entry("l1", {"mode": "local", "host": "gw.local", "port": 502, "
 def test_local_step_rejects_gateway_used_by_a_hybrid_entry(flow_mod):
     flow = _flow(flow_mod)
     flow.entries = [_HYBRID_OTHER]
-    result = _run(flow.async_step_local({"host": " gw.LOCAL", "port": 502, "unit_id": 1}))
+    result = _submit_gateway(flow.async_step_local, " gw.LOCAL", port=502, unit_id=1)
     assert result["type"] == "form" and result["errors"] == {"base": "gateway_in_use"}
     assert flow_mod.state.created == []
 
@@ -852,7 +974,7 @@ def test_local_step_rejects_gateway_used_by_a_hybrid_entry(flow_mod):
 def test_local_step_same_host_other_port_is_allowed(flow_mod):
     flow = _flow(flow_mod)
     flow.entries = [_HYBRID_OTHER]
-    result = _run(flow.async_step_local({"host": "gw.local", "port": 1502, "unit_id": 1}))
+    result = _submit_gateway(flow.async_step_local, "gw.local", port=1502, unit_id=1)
     assert result["type"] == "create_entry"
 
 
@@ -869,7 +991,7 @@ def test_hybrid_gateway_other_port_is_allowed(flow_mod, monkeypatch):
     _hybrid_api(monkeypatch, flow_mod)
     flow, _ = _hybrid_to_gateway(flow_mod)
     flow.entries = [_LOCAL_OTHER]
-    result = _run(flow.async_step_hybrid_gateway({**_HYBRID_GATEWAY, "port": 1502}))
+    result = _submit_gateway(flow.async_step_hybrid_gateway, "gw.local", port=1502)
     assert result["type"] == "create_entry"
 
 
@@ -879,7 +1001,7 @@ def test_reconfigure_rejects_gateway_used_by_a_hybrid_entry(flow_mod):
     mine.unique_id = "modbus:old:502:1"
     flow.reconfigure_entry = mine
     flow.entries = [mine, _HYBRID_OTHER]
-    result = _run(flow.async_step_reconfigure({"host": "gw.local", "port": 502, "unit_id": 1}))
+    result = _submit_gateway(flow.async_step_reconfigure, "gw.local", port=502, unit_id=1)
     assert result["type"] == "form" and result["errors"] == {"base": "gateway_in_use"}
 
 
@@ -889,7 +1011,7 @@ def test_reconfigure_to_own_current_host_is_allowed(flow_mod):
     mine.unique_id = "modbus:gw.local:502:1"
     flow.reconfigure_entry = mine
     flow.entries = [mine]
-    result = _run(flow.async_step_reconfigure({"host": "gw.local", "port": 502, "unit_id": 2}))
+    result = _submit_gateway(flow.async_step_reconfigure, "gw.local", port=502, unit_id=2)
     assert result["reason"] == "reconfigure_successful"
 
 
@@ -897,11 +1019,9 @@ def test_cloud_options_reject_gateway_of_another_entry(flow_mod):
     flow = _options_flow(
         flow_mod, _CLOUD, options=dict(_STORED_GATEWAY), others=[_entry("l2", _LOCAL_OTHER.data)]
     )
-    result = _run(
-        flow.async_step_init({**_STORED_GATEWAY, "modbus_host": "GW.local ", "modbus_port": 503})
-    )
+    result = _submit_gateway(flow.async_step_gateway, "GW.local ", port=503)
     assert result["type"] == "create_entry"  # other port: allowed
-    result = _run(flow.async_step_init({**_STORED_GATEWAY, "modbus_host": "other"}))
+    result = _submit_gateway(flow.async_step_gateway, "other")
     assert result["type"] == "create_entry"
     flow = _options_flow(
         flow_mod,
@@ -910,7 +1030,7 @@ def test_cloud_options_reject_gateway_of_another_entry(flow_mod):
         others=[_entry("l2", _LOCAL_OTHER.data)],
     )
     flow_mod.state.created.clear()
-    result = _run(flow.async_step_init({**_STORED_GATEWAY, "modbus_host": "GW.local "}))
+    result = _submit_gateway(flow.async_step_gateway, "GW.local ")
     assert result["type"] == "form" and result["errors"] == {"base": "gateway_in_use"}
     assert flow_mod.state.created == []
 
@@ -951,7 +1071,7 @@ def test_options_probe_runs_while_the_running_connection_is_paused(flow_mod):
     flow = _options_flow(flow_mod, _CLOUD, options=dict(_STORED_GATEWAY))
     flow.config_entry.runtime_data = _loaded(order)
     _track_probes(flow_mod, order)
-    result = _run(flow.async_step_init({**_STORED_GATEWAY, "modbus_host": "gw2.local"}))
+    result = _submit_gateway(flow.async_step_gateway, "gw2.local")
     assert result["type"] == "create_entry"
     assert order == ["pause", "probe", "resume"]
 
@@ -962,11 +1082,11 @@ def test_options_probe_failure_still_resumes(flow_mod):
     flow.config_entry.runtime_data = _loaded(order)
     flow_mod.state.discover = RuntimeError("flow aborted")
     with pytest.raises(RuntimeError):
-        _run(flow.async_step_init({**_STORED_GATEWAY, "modbus_host": "gw2.local"}))
+        _submit_gateway(flow.async_step_gateway, "gw2.local")
     assert order == ["pause", "resume"]
     flow_mod.state.discover = flow_mod.modbus_error("timed out", no_answer=True)
     order.clear()
-    result = _run(flow.async_step_init({**_STORED_GATEWAY, "modbus_host": "gw2.local"}))
+    result = _submit_gateway(flow.async_step_gateway, "gw2.local")
     assert result["errors"] == {"base": "modbus_no_answer"}
     assert order == ["pause", "resume"]
 
@@ -975,7 +1095,11 @@ def test_options_unchanged_gateway_does_not_pause(flow_mod):
     order = []
     flow = _options_flow(flow_mod, _CLOUD, options=dict(_STORED_GATEWAY))
     flow.config_entry.runtime_data = _loaded(order)
-    _run(flow.async_step_init({**_STORED_GATEWAY, "scan_interval": 1800}))
+    form = _run(flow.async_step_general())
+    result = _run(
+        flow.async_step_general(form["data_schema"]({"advanced": {"scan_interval": "1800"}}))
+    )
+    assert result["data"] == {**_STORED_GATEWAY, "scan_interval": 1800}
     assert order == []
 
 
@@ -989,7 +1113,7 @@ def test_reconfigure_probe_runs_while_the_running_connection_is_paused(flow_mod)
     flow.entries = [mine]
     _track_probes(flow_mod, order)
     # Same host, other unit id: the old entry's own connection must not block the probe.
-    result = _run(flow.async_step_reconfigure({"host": "gw.local", "port": 502, "unit_id": 2}))
+    result = _submit_gateway(flow.async_step_reconfigure, "gw.local", port=502, unit_id=2)
     assert result["reason"] == "reconfigure_successful"
     assert order == ["pause", "probe", "resume"]
 
@@ -1002,7 +1126,7 @@ def test_reconfigure_probe_failure_resumes(flow_mod):
     flow.reconfigure_entry = mine
     flow.entries = [mine]
     flow_mod.state.discover = flow_mod.modbus_error("timed out", no_answer=True)
-    result = _run(flow.async_step_reconfigure({"host": "gw.local", "port": 502, "unit_id": 1}))
+    result = _submit_gateway(flow.async_step_reconfigure, "gw.local", port=502, unit_id=1)
     assert result["errors"] == {"base": "modbus_no_answer"}
     assert order == ["pause", "resume"]
 

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hoval HomeVent · Offline-Demo</title>
+<style>
+  :root {
+    color-scheme:light dark;
+    --primary-color:#039be5;
+    --primary-text-color:light-dark(#1a2834,#eaf1f4);
+    --secondary-text-color:light-dark(#526472,#b2c4d1);
+    --card-background-color:light-dark(#fff,#1f272f);
+    --divider-color:light-dark(#dce4e9,#3b4956);
+    background:light-dark(#f3f6f8,#111820);color:var(--primary-text-color);
+    font:15px/1.5 system-ui,sans-serif;
+  }
+  body { max-width:480px; margin:clamp(12px,6vw,64px) auto; padding:0 10px }
+  h1 { margin:0; font-weight:550; font-size:22px }
+  p { margin:4px 0 18px; font-size:14px; color:var(--secondary-text-color) }
+  select,hoval-homevent-card {
+    color:inherit; background:var(--card-background-color);
+    border:1px solid var(--divider-color); border-radius:16px;
+  }
+  select { margin:6px 0 18px; padding:10px; width:100%; font:inherit; border-radius:10px }
+  hoval-homevent-card { display:block; box-shadow:0 3px 15px #15293a0a }
+</style>
+<h1>Hoval HomeVent</h1>
+<p>Offline-Demo mit Beispieldaten. Alle Änderungen bleiben in dieser Ansicht.</p>
+<label>Beispiel
+  <select id="scenario">
+    <option value="hybrid">Hybrid · Temporäre Änderung</option>
+    <option value="local">Lokal · Konstantbetrieb einstellen</option>
+    <option value="cloud">Cloud · Wochenprogramm</option>
+    <option value="plant-offline">Hybrid · Hoval meldet die Anlage offline</option>
+    <option value="offline">Hybrid · Cloud-Steuerung nicht verfügbar</option>
+    <option value="failed">Hybrid · Änderung fehlgeschlagen</option>
+  </select>
+</label>
+<hoval-homevent-card></hoval-homevent-card>
+<script src="../custom_components/hoval_connect/frontend/hoval-homevent-card.js"></script>
+<script>
+// Load the actual card from the checkout. This small, isolated stand-in uses
+// only in-memory snapshots and never connects to Home Assistant or a gateway.
+(() => {
+  const card = document.querySelector("hoval-homevent-card");
+  const scenario = document.getElementById("scenario");
+  const fan = "fan.hoval_homevent", program = "select.ventilation";
+  const device = { platform: "hoval_connect", device_id: "demo" };
+  const devices = { demo: { via_device_id: "plant" } };
+  const entities = {
+    [fan]: { ...device, translation_key: "ventilation" },
+    [program]: { ...device, translation_key: "program" },
+    "binary_sensor.online": { ...device, device_id: "plant", translation_key: "plant_online" },
+  };
+  const flows = { "Week 1": 40, "Week 2": 50, "Eco mode": 25, Standby: 0, Constant: 55 };
+  card.setConfig({ entity: fan, name: "Lüftung" });
+
+  function start() {
+    const example = scenario.value;
+    const local = example === "local";
+    const cloud = example === "cloud";
+    const mode = cloud || local ? example : "hybrid";
+    const online = example === "plant-offline" ? "off" : example === "offline" ? "unavailable" : "on";
+    let current = "Week 1", boost, end;
+    let status = example === "failed" ? "failed" : "idle";
+    let requested = status === "failed" ? 65 : null;
+    flows.Constant = 55;
+    if (example === "hybrid") {
+      boost = 70;
+      end = new Date(Date.now() + 3600000).toISOString();
+    }
+
+    function publish() {
+      const attrs = {
+        connection_mode: mode, cloud_connected: local ? null : online === "on",
+        modbus_connected: cloud ? null : true, command_status: status,
+        command_percentage: requested, override_duration: local ? null : "FOUR",
+        air_volume_actual: boost ? Math.max(15, boost - 3) : flows[current],
+        air_volume_target: boost ?? (cloud || (local && current === "Constant") ? flows[current] : null),
+        humidity_actual: 43, temporary_change_active: boost != null,
+        temporary_change_value: boost, temporary_change_end: end,
+      };
+      const states = {
+        "binary_sensor.online": { state: online },
+        [fan]: { entity_id: fan, state: current === "Standby" ? "off" : "on", attributes: attrs },
+        [program]: { entity_id: program, state: current, attributes: { options: Object.keys(flows) } },
+      };
+      card.hass = { entities, devices, states, language:"de", connected:true, callService };
+    }
+
+    async function callService(domain, action, data) {
+      status = "idle";
+      requested = null;
+      if (action === "set_percentage") {
+        status = "pending";
+        requested = data.percentage;
+        publish();
+        scenario.disabled = true;
+        await new Promise(resolve => setTimeout(resolve, 750));
+        scenario.disabled = false;
+        if (example === "failed") {
+          status = "failed";
+          publish();
+          return;
+        }
+        if (local) {
+          flows.Constant = requested;
+          current = "Constant";
+        } else {
+          boost = requested;
+          end = new Date(Date.now() + 4 * 3600000).toISOString();
+        }
+        status = "idle";
+        requested = null;
+      } else {
+        boost = end = null;
+        if (action === "select_option") current = data.option;
+        if (action === "turn_off") current = "Standby";
+        if (action === "turn_on") current = "Week 1";
+      }
+      publish();
+    }
+    publish();
+  }
+  scenario.onchange = start;
+  start();
+})();
+</script>
+</html>

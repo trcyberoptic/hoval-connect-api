@@ -1,6 +1,7 @@
 {
   "domain": "hoval_connect",
   "name": "Hoval Connect",
+  "after_dependencies": ["http"],
   "codeowners": ["@trcyberoptic"],
   "config_flow": true,
   "dependencies": [],

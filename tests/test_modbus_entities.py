@@ -176,7 +176,11 @@ def _setup(rt, *, cloud_ok=True, reading=None, restored=False, local=False, modb
     plant = c.HovalPlantData("P1", "Plant", circuits={"1.50.0": circuit})
     data = c.HovalData(plants={"P1": plant}, cloud_ok=cloud_ok)
     coordinator = SimpleNamespace(
-        hass=None, data=data, is_local=local, has_modbus=modbus or reading is not None
+        hass=None,
+        data=data,
+        is_local=local,
+        has_modbus=modbus or reading is not None,
+        last_update_success=True,
     )
     return coordinator, circuit
 
@@ -503,14 +507,47 @@ def test_local_entry_creates_only_modbus_backed_circuit_entities(ent):
         "P1_online",
         "P1_error",
         "P1_1.50.0_air_quality_guided",
+        "P1_1.50.0_modbus_connected",
         "P1_1.50.0_pre_filter_cleaning_due",
     }
 
 
 def test_cloud_entry_still_creates_cloud_circuit_entities(ent):
     coordinator, _ = _setup(ent.runtime)
-    assert "P1_1.50.0_temporary_change" in _run_binary_setup(ent, coordinator)
+    binary_ids = _run_binary_setup(ent, coordinator)
+    assert "P1_1.50.0_temporary_change" in binary_ids
+    assert "P1_1.50.0_cloud_connected" in binary_ids
+    assert "P1_1.50.0_modbus_connected" not in binary_ids
     assert "P1_1.50.0_active_week_program" in _created_keys(ent, coordinator)
+
+
+def test_homevent_connections_follow_their_own_route(ent):
+    coordinator, circuit = _setup(ent.runtime, reading=_reading(ent.runtime))
+    assert {"P1_1.50.0_cloud_connected", "P1_1.50.0_modbus_connected"} <= _run_binary_setup(
+        ent, coordinator
+    )
+    cloud = ent.binary_sensor.HovalConnection(coordinator, "P1", circuit, "cloud")
+    modbus = ent.binary_sensor.HovalConnection(coordinator, "P1", circuit, "modbus")
+    assert (cloud.is_on, modbus.is_on) == (True, True)
+    coordinator.data.cloud_ok = False
+    assert (cloud.is_on, modbus.is_on) == (False, True)
+    coordinator.data.cloud_ok = True
+    coordinator.data.plants["P1"].is_online = False
+    assert (cloud.is_on, modbus.is_on) == (False, True)
+    coordinator.data.plants["P1"].is_online = True
+    circuit.modbus = None
+    assert (cloud.is_on, modbus.is_on) == (True, False)
+    circuit.modbus = _reading(ent.runtime)
+    coordinator.last_update_success = False
+    assert cloud.available and modbus.available
+    assert (cloud.is_on, modbus.is_on) == (False, False)
+
+
+def test_connections_are_scoped_to_homevent_and_served_circuits(ent):
+    coordinator, circuit = _setup(ent.runtime, modbus=True)
+    assert "P1_1.50.0_modbus_connected" not in _run_binary_setup(ent, coordinator)
+    circuit.circuit_type = "HK"
+    assert not any(uid.endswith("_connected") for uid in _run_binary_setup(ent, coordinator))
 
 
 def test_modbus_only_sensors_appear_when_reading_arrives_later(ent, monkeypatch):
@@ -692,6 +729,29 @@ def _translations(name):
 
     path = Path(__file__).resolve().parents[1] / "custom_components" / "hoval_connect" / name
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("name", _TRANSLATION_FILES)
+def test_homevent_connection_and_fan_attribute_translations(name):
+    entities = _translations(name)["entity"]
+    connections = {"cloud_connected", "modbus_connected"}
+    assert all(entities["binary_sensor"][key]["name"] for key in connections)
+    attributes = entities["fan"]["ventilation"]["state_attributes"]
+    keys = connections | {
+        "connection_mode",
+        "air_volume_actual",
+        "air_volume_target",
+        "humidity_actual",
+        "override_duration",
+        "temporary_change_active",
+        "temporary_change_end",
+        "temporary_change_value",
+        "command_status",
+        "command_percentage",
+    }
+    assert all(attributes[key]["name"] for key in keys)
+    assert set(attributes["connection_mode"]["state"]) == {"cloud", "hybrid", "local"}
+    assert set(attributes["command_status"]["state"]) == {"idle", "pending", "failed"}
 
 
 @pytest.mark.parametrize("name", _TRANSLATION_FILES)

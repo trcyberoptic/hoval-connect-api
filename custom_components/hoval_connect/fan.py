@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.core import HomeAssistant, callback
@@ -28,6 +29,7 @@ from .coordinator import (
     HovalCircuitData,
     HovalDataCoordinator,
     circuit_control_available,
+    hv_connections,
 )
 from .modbus import HovalModbusError
 from .modbus_hv import VALUE_BY_PROGRAM
@@ -36,6 +38,17 @@ from .options import get_override_duration, get_turn_on_mode
 _LOGGER = logging.getLogger(__name__)
 
 DEBOUNCE_SECONDS = 1.5
+
+
+def _percentage_value(value: str | float | None) -> float | None:
+    """Convert a reading to a percentage, leaving missing or invalid values unknown."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if 0 <= number <= 100 else None
 
 
 async def async_setup_entry(
@@ -97,10 +110,12 @@ class HovalFan(CoordinatorEntity[HovalDataCoordinator], FanEntity):
         self._committed_task: asyncio.Task | None = None
         self._pending_percentage: int | None = None
         self._pending_request: object | None = None
+        self._failed_percentage: int | None = None
 
-    def _clear_pending_percentage(self, request: object) -> None:
-        """Only the request that owns the displayed value may clear it."""
+    def _clear_pending_percentage(self, request: object, *, failed: bool = False) -> None:
+        """Only the request that owns the displayed value may publish its outcome."""
         if self._pending_request is request:
+            self._failed_percentage = self._pending_percentage if failed else None
             self._pending_percentage = None
             self._pending_request = None
             self.async_write_ha_state()
@@ -113,8 +128,11 @@ class HovalFan(CoordinatorEntity[HovalDataCoordinator], FanEntity):
         self._debounce_task = None
 
     async def async_will_remove_from_hass(self) -> None:
-        """Cancel pending debounce task on removal."""
+        """Cancel the timer and detach any in-flight write from the removed entity."""
         self._cancel_debounce()
+        self._pending_request = None
+        self._pending_percentage = None
+        self._failed_percentage = None
         await super().async_will_remove_from_hass()
 
     @property
@@ -140,6 +158,63 @@ class HovalFan(CoordinatorEntity[HovalDataCoordinator], FanEntity):
         """True while this circuit's control goes over Modbus (a reading exists)."""
         circuit = self._circuit
         return circuit is not None and circuit.modbus is not None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | bool | float | None]:
+        """Expose the sources and confirmed readings for this fan only."""
+        circuit = self._circuit
+        local = self.coordinator.is_local
+        cloud, modbus = hv_connections(self.coordinator, self._plant_id, self._circuit_path)
+        live_connected = modbus if modbus is not None else cloud
+        live = circuit.live_values if circuit and live_connected else {}
+
+        end = circuit.temporary_change_end if cloud and circuit else None
+        active = end is not None if cloud else None
+        if end is not None:
+            try:
+                datetime.fromisoformat(end)
+            except ValueError:
+                end = active = None
+        override = _percentage_value(circuit.temporary_change_value) if active and circuit else None
+
+        # A Modbus reading puts the actual air volume into target_value. It
+        # must not be presented as a confirmed setpoint on the card.
+        target = override
+        if circuit and modbus is None and cloud and target is None:
+            target = _percentage_value(circuit.target_value)
+        elif circuit and local and modbus and circuit.active_program == "constant":
+            target = _percentage_value(circuit.constant_value)
+
+        command_status, command_percentage = "idle", None
+        if self._pending_percentage is not None:
+            command_status, command_percentage = "pending", self._pending_percentage
+        elif self._failed_percentage is not None:
+            command_status, command_percentage = "failed", self._failed_percentage
+        return {
+            "connection_mode": "local" if local else "hybrid" if modbus is not None else "cloud",
+            "cloud_connected": cloud,
+            "modbus_connected": modbus,
+            "air_volume_actual": _percentage_value(live.get("airVolume")),
+            "air_volume_target": target,
+            "humidity_actual": _percentage_value(live.get("humidityActual")),
+            "override_duration": None if local else self._override_duration,
+            "temporary_change_active": active,
+            "temporary_change_end": end,
+            "temporary_change_value": override,
+            "command_status": command_status,
+            "command_percentage": command_percentage,
+        }
+
+    def _check_speed_connection(self) -> None:
+        """Check again at dispatch in case the route failed during debounce."""
+        cloud, modbus = hv_connections(self.coordinator, self._plant_id, self._circuit_path)
+        if cloud is False:
+            hint = " (on/off and program selection still work over Modbus)" if modbus else ""
+            raise HomeAssistantError(
+                f"Failed to set fan speed: the Hoval cloud is not reachable{hint}"
+            )
+        if modbus is False:
+            raise HomeAssistantError("Failed to set fan speed: the fan is unavailable")
 
     async def _write_registers(self, writes: list[tuple[str, int]], what: str) -> None:
         """Write Modbus registers in order; any failure becomes a HomeAssistantError."""
@@ -241,7 +316,9 @@ class HovalFan(CoordinatorEntity[HovalDataCoordinator], FanEntity):
                 HV_AIR_VOLUME_MAX,
                 clamped,
             )
+        failed = True
         try:
+            self._check_speed_connection()
             if self.coordinator.is_local:
                 # Local only: the constant program's setpoint, then select it.
                 await self._modbus_control(
@@ -264,21 +341,12 @@ class HovalFan(CoordinatorEntity[HovalDataCoordinator], FanEntity):
                     circuit_path=self._circuit_path,
                     mode_override=OPERATION_MODE_REGULAR,
                 )
-        except HomeAssistantError:
-            # A failed Modbus write: show the real state again, keep the error.
-            self._clear_pending_percentage(request)
-            raise
+            failed = False
         except (HovalApiError, HovalAuthError) as err:
-            # HovalAuthError is not a HovalApiError subclass — without it here
-            # an auth failure would escape the fire-and-forget debounce task
-            # unwrapped and leave the slider frozen at the pending value.
-            # Revert pending so UI shows actual circuit state on failure,
-            # but only if the user has not queued a newer value in between.
-            self._clear_pending_percentage(request)
             raise HomeAssistantError(f"Failed to set fan speed: {err}") from err
-        # A later request may ask for the same value (30 -> 60 -> 30), so
-        # comparing percentages cannot establish ownership of pending state.
-        self._clear_pending_percentage(request)
+        finally:
+            # Revert the optimistic value even if a write is interrupted.
+            self._clear_pending_percentage(request, failed=failed)
 
     async def _debounced_set(self, percentage: int, request: object) -> None:
         """Wait for debounce period, then send the latest percentage.
@@ -320,18 +388,11 @@ class HovalFan(CoordinatorEntity[HovalDataCoordinator], FanEntity):
         if percentage == 0:
             await self.async_turn_off()
             return
-        if not self.coordinator.is_local:
-            # Hybrid/cloud: the percentage is a cloud temporary change; there is
-            # no silent Modbus substitute with different semantics.
-            circuit = self._circuit
-            if not self.coordinator.data.cloud_ok or (circuit is not None and circuit.restored):
-                raise HomeAssistantError(
-                    "Failed to set fan speed: the Hoval cloud is not reachable "
-                    "(on/off and program selection still work over Modbus)"
-                )
+        self._check_speed_connection()
         percentage = clamp_hv_air_volume(percentage)
         # Store pending value and update UI immediately
         request = self._pending_request = object()
+        self._failed_percentage = None
         self._pending_percentage = percentage
         self.async_write_ha_state()
         # Cancel previous debounce timer
@@ -352,6 +413,7 @@ class HovalFan(CoordinatorEntity[HovalDataCoordinator], FanEntity):
         self._cancel_debounce()
         self._pending_percentage = None
         self._pending_request = None
+        self._failed_percentage = None
         self.async_write_ha_state()
         mode = self._turn_on_mode
 
@@ -393,6 +455,7 @@ class HovalFan(CoordinatorEntity[HovalDataCoordinator], FanEntity):
         """Turn off the fan (standby mode)."""
         self._cancel_debounce()
         request = self._pending_request = object()
+        self._failed_percentage = None
         self._pending_percentage = 0
         self.async_write_ha_state()
         try:

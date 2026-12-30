@@ -139,6 +139,7 @@ class _ControlCoordinator:
     def __init__(self, runtime, circuit_type, *, modbus=False, local=False, cloud_ok=True):
         self.hass = SimpleNamespace(async_create_task=asyncio.create_task)
         self.is_local = local
+        self.last_update_success = True
         self.hv_writes = []
         self.hv_error = None
         self.cloud_flags = []
@@ -257,6 +258,24 @@ def test_direct_fan_command_cancels_queued_slider_write(entities, monkeypatch, c
     asyncio.run(scenario())
 
 
+def test_fan_removal_discards_pending_command(entities, monkeypatch):
+    _controlled_debounce(entities, monkeypatch)
+
+    async def scenario():
+        fan, coordinator = _make_entity(entities, "fan")
+        await fan.async_set_percentage(65)
+        pending = fan._debounce_task
+        await asyncio.sleep(0)
+        await fan.async_will_remove_from_hass()
+        await asyncio.gather(pending, return_exceptions=True)
+        assert pending.cancelled()
+        assert fan.percentage == 40
+        assert fan.extra_state_attributes["command_status"] == "idle"
+        coordinator.api.set_temporary_change.assert_not_called()
+
+    asyncio.run(scenario())
+
+
 def test_fan_off_waits_for_started_write_without_cancelling_it(entities, monkeypatch):
     gates = _controlled_debounce(entities, monkeypatch)
 
@@ -296,7 +315,8 @@ def test_fan_off_waits_for_started_write_without_cancelling_it(entities, monkeyp
     asyncio.run(scenario())
 
 
-def test_older_fan_write_keeps_newer_pending_value(entities, monkeypatch):
+@pytest.mark.parametrize("older_fails", [False, True])
+def test_older_fan_write_keeps_newer_pending_value(entities, monkeypatch, older_fails):
     gates = _controlled_debounce(entities, monkeypatch)
 
     async def scenario():
@@ -307,6 +327,8 @@ def test_older_fan_write_keeps_newer_pending_value(entities, monkeypatch):
             if value == 30:
                 started.set()
                 await release.wait()
+                if older_fails:
+                    raise entities.runtime.api.HovalApiError("old request failed")
 
         coordinator.api.set_temporary_change.side_effect = write
         await fan.async_set_percentage(30)
@@ -320,12 +342,16 @@ def test_older_fan_write_keeps_newer_pending_value(entities, monkeypatch):
         release.set()
         await older
         assert fan.percentage == 60
+        assert fan.extra_state_attributes["command_status"] == "pending"
+        assert fan.extra_state_attributes["command_percentage"] == 60
         gates.gates[1].set()
         await newer
         assert [
             call.kwargs["value"] for call in coordinator.api.set_temporary_change.await_args_list
         ] == [30, 60]
         assert fan._pending_percentage is None
+        assert fan.extra_state_attributes["command_status"] == "idle"
+        assert fan.extra_state_attributes["command_percentage"] is None
 
     asyncio.run(scenario())
 
@@ -703,6 +729,127 @@ def _no_debounce(entities, monkeypatch):
     )
 
 
+def test_cloud_fan_card_distinguishes_target_actual_and_override(entities):
+    fan, coordinator = _make_entity(entities, "fan", options={"override_duration": "FOUR"})
+    circuit = coordinator.circuit
+    circuit.live_values = {"airVolume": "35", "humidityActual": "48.5"}
+    assert fan.extra_state_attributes == {
+        "connection_mode": "cloud",
+        "cloud_connected": True,
+        "modbus_connected": None,
+        "air_volume_actual": 35,
+        "air_volume_target": 40,
+        "humidity_actual": 48.5,
+        "override_duration": "FOUR",
+        "temporary_change_active": False,
+        "temporary_change_end": None,
+        "temporary_change_value": None,
+        "command_status": "idle",
+        "command_percentage": None,
+    }
+    circuit.temporary_change_end = "2026-12-30T18:30:00+01:00"
+    circuit.temporary_change_value = 70
+    attrs = fan.extra_state_attributes
+    assert attrs["temporary_change_active"] is True
+    assert attrs["temporary_change_end"] == circuit.temporary_change_end
+    assert attrs["temporary_change_value"] == attrs["air_volume_target"] == 70
+    assert fan.percentage == 40  # Keep the existing fan contract.
+    coordinator.data.plants["P1"].is_online = False
+    attrs = fan.extra_state_attributes
+    assert attrs["cloud_connected"] is False
+    assert attrs["temporary_change_active"] is None
+    assert (
+        attrs["air_volume_actual"] is attrs["humidity_actual"] is attrs["air_volume_target"] is None
+    )
+
+
+@pytest.mark.parametrize("outage", ["cloud", "offline", "restored"])
+def test_hybrid_fan_card_hides_frozen_cloud_data_only(entities, outage):
+    fan, coordinator = _make_entity(entities, "fan", modbus=True)
+    circuit = coordinator.circuit
+    circuit.live_values = {"airVolume": "42", "humidityActual": "50"}
+    circuit.temporary_change_end = "2026-12-30T18:30:00+01:00"
+    circuit.temporary_change_value = 70
+    assert fan.extra_state_attributes["air_volume_target"] == 70
+    coordinator.data.cloud_ok = outage != "cloud"
+    coordinator.data.plants["P1"].is_online = outage != "offline"
+    circuit.restored = outage == "restored"
+    attrs = fan.extra_state_attributes
+    assert attrs["connection_mode"] == "hybrid"
+    assert attrs["cloud_connected"] is False
+    assert attrs["modbus_connected"] is True
+    assert attrs["air_volume_actual"] == 42 and attrs["humidity_actual"] == 50
+    assert attrs["air_volume_target"] is attrs["temporary_change_active"] is None
+    assert attrs["temporary_change_end"] is attrs["temporary_change_value"] is None
+    assert attrs["override_duration"] == "endOfPhase"
+    with pytest.raises(entities.error, match="cloud"):
+        asyncio.run(fan.async_set_percentage(55))
+    assert fan.extra_state_attributes["command_status"] == "idle"
+
+
+def test_local_fan_card_setpoint_requires_active_constant_program(entities):
+    fan, coordinator = _make_entity(entities, "fan", modbus=True, local=True)
+    coordinator.circuit.constant_value = 65
+    attrs = fan.extra_state_attributes
+    assert attrs["connection_mode"] == "local"
+    assert attrs["modbus_connected"] is True and attrs["cloud_connected"] is None
+    assert attrs["override_duration"] is attrs["temporary_change_active"] is None
+    assert attrs["air_volume_target"] is None
+    coordinator.circuit.active_program = "constant"
+    assert fan.extra_state_attributes["air_volume_target"] == 65
+    coordinator.last_update_success = False
+    assert fan.extra_state_attributes["modbus_connected"] is False
+    assert fan.extra_state_attributes["air_volume_target"] is None
+
+
+def test_fan_card_invalid_readings_stay_unknown(entities):
+    fan, coordinator = _make_entity(entities, "fan")
+    coordinator.circuit.live_values = {"airVolume": "255", "humidityActual": "NaN"}
+    coordinator.circuit.temporary_change_end = "malformed"
+    coordinator.circuit.temporary_change_value = 65
+    attrs = fan.extra_state_attributes
+    assert attrs["air_volume_actual"] is attrs["humidity_actual"] is None
+    assert attrs["temporary_change_active"] is attrs["temporary_change_end"] is None
+    assert attrs["temporary_change_value"] is None
+
+
+@pytest.mark.parametrize("failure", ["cloud", "modbus", "disconnected"])
+def test_fan_card_reports_debounced_failure_and_retry(entities, monkeypatch, failure):
+    _no_debounce(entities, monkeypatch)
+
+    async def scenario():
+        fan, coordinator = _make_entity(entities, "fan", modbus=True, local=failure == "modbus")
+        await fan.async_set_percentage(65)
+        assert fan.percentage == 65
+        assert fan.extra_state_attributes["command_status"] == "pending"
+        if failure == "modbus":
+            coordinator.hv_error = entities.runtime.modbus.HovalModbusError("private details")
+        elif failure == "cloud":
+            coordinator.api.set_temporary_change.side_effect = entities.runtime.api.HovalApiError(
+                "private details"
+            )
+        else:
+            coordinator.data.cloud_ok = False
+        await fan._debounce_task
+        if failure == "disconnected":
+            coordinator.api.set_temporary_change.assert_not_called()
+        assert fan.percentage == 40
+        attrs = fan.extra_state_attributes
+        assert attrs["command_status"] == "failed" and attrs["command_percentage"] == 65
+        assert "private details" not in str(attrs)
+
+        coordinator.hv_error = None
+        coordinator.api.set_temporary_change.side_effect = None
+        coordinator.data.cloud_ok = True
+        await fan.async_set_percentage(65)
+        assert fan.extra_state_attributes["command_status"] == "pending"
+        await fan._debounce_task
+        assert fan.extra_state_attributes["command_status"] == "idle"
+        assert fan.extra_state_attributes["command_percentage"] is None
+
+    asyncio.run(scenario())
+
+
 def test_select_writes_program_over_modbus(entities):
     async def scenario():
         select, coordinator = _make_entity(entities, "select", modbus=True)
@@ -978,6 +1125,9 @@ def test_hybrid_cloud_outage_takes_cloud_fed_controls_unavailable(entities):
     fan = entities.fan.HovalFan(coordinator, entry, "P1", _HV, hv)
     controls = (climate, hk_select, hv_select, fan)
     assert all(e.available for e in controls)
+    assert fan.extra_state_attributes["connection_mode"] == "hybrid"
+    assert fan.extra_state_attributes["cloud_connected"] is True
+    assert fan.extra_state_attributes["modbus_connected"] is True
 
     rt.clock.advance(900)
     api.plants_error = rt.api.HovalApiError("blocked")
@@ -990,6 +1140,10 @@ def test_hybrid_cloud_outage_takes_cloud_fed_controls_unavailable(entities):
     assert hk_select.available is False
     assert hv_select.available is True
     assert fan.available is True
+    attrs = fan.extra_state_attributes
+    assert attrs["cloud_connected"] is False and attrs["modbus_connected"] is True
+    assert attrs["air_volume_actual"] == 45 and attrs["humidity_actual"] == 50
+    assert attrs["air_volume_target"] is None
 
 
 @pytest.mark.parametrize("platform", ["climate", "water_heater", "select", "fan"])

@@ -6,7 +6,7 @@ Reverse-engineered API documentation for the **Hoval Connect** IoT platform (use
 
 What changed in each release: see the [changelog](CHANGELOG.md).
 
-> **Successor to [Hoval-GatewayV2-CANBUS-MQTT](https://github.com/trcyberoptic/Hoval-GatewayV2-CANBUS-MQTT).** This cloud-based integration requires no additional hardware — just your Hoval Connect credentials. The previous project used CAN bus + MQTT via a physical gateway connection.
+> **Successor to [Hoval-GatewayV2-CANBUS-MQTT](https://github.com/trcyberoptic/Hoval-GatewayV2-CANBUS-MQTT).** You can use a Hoval Connect account, a local HomeVent gateway or both.
 
 ## Home Assistant Integration
 
@@ -17,9 +17,9 @@ What changed in each release: see the [changelog](CHANGELOG.md).
 3. Install **Hoval Connect**
 4. Restart Home Assistant
 5. Go to **Settings** → **Integrations** → **Add Integration** → search **Hoval Connect**
-6. Enter your Hoval Connect email and password
+6. Choose a connection. **Cloud** needs your Hoval Connect email and password. **Hybrid** adds a local HomeVent gateway. **Local** uses only the gateway, without a cloud login.
 
-Plants and circuits are discovered automatically from your account.
+The integration discovers plants and circuits automatically. For Hybrid or Local, first [enable Modbus TCP](#local-modbus-tcp). For ventilation controls on a dashboard, see the [optional HomeVent card](#homevent-dashboard-card).
 
 > [!IMPORTANT]
 > **Use v1.1.0 or newer. Hoval blocks every older release.**
@@ -53,10 +53,53 @@ Plants and circuits are discovered automatically from your account.
 [issue-24]: https://github.com/trcyberoptic/hoval-connect-api/issues/24
 [issue-11]: https://github.com/trcyberoptic/hoval-connect-api/issues/11
 
+### HomeVent dashboard card
+
+The optional **Hoval HomeVent** card combines program selection, power, airflow, humidity and any
+active temporary change on a single ventilation circuit. It uses Home Assistant entities and actions,
+with no additional cloud or gateway polling. The integration also works without the card.
+
+1. After installing this version and restarting Home Assistant, open **Settings > Dashboards > ⋮ > Resources**.
+2. Add `/hoval_connect/hoval-homevent-card.js` as a **JavaScript module** once, then reload the browser.
+3. Edit a dashboard, add **Hoval HomeVent** and select the fan. The card finds the program selector
+   and connection sensors on the same device, including renamed entities. Check the example fan ID
+   below if you use YAML or your frontend lacks the visual editor.
+
+```yaml
+type: custom:hoval-homevent-card
+entity: fan.hoval_homevent
+name: HomeVent
+```
+
+[Dashboard example](examples/homevent-card.yaml) · [Home Assistant resource setup, including YAML](https://contributors.home-assistant.io/frontend/custom-ui/resources/)
+
+To try the controls without a device, open [the offline demo](examples/homevent-demo.html) from a
+local checkout. It loads the same card with simulated data. The card preview in Home Assistant's
+dashboard editor is read-only.
+
+Moving the card's slider previews a new value. **Cancel** discards it. The action depends on the connection.
+
+| Connection | Applying a new value | Returning to the program |
+|---|---|---|
+| Cloud or Hybrid | **Apply temporarily** uses the duration in General settings. | **End now** cancels the active change. Otherwise the device resumes the program at the reported end time. |
+| Local | **Save permanently** changes the constant program's stored setpoint and selects it. | Select a weekly program. The constant setpoint stays saved. |
+
+The card shows the measured airflow separately. A dash means the value is unknown, for example
+when Modbus reports airflow but no current setpoint. **Cloud connection** and **Modbus connection**
+are separate diagnostic binary sensors for each HomeVent circuit using that route. They reflect
+whether that circuit could be controlled through each route at the last poll. If Hoval responded
+but reported the plant offline, the card shows this when the plant's **Online** sensor is available.
+In Hybrid mode, program selection and power remain available as long as Modbus responds.
+When a command fails, check the device before sending it again. The card never retries a write.
+
+The interface follows your Home Assistant language (German or English). Custom program names and
+the option values used by existing automations are preserved. The standard Home Assistant fan
+slider and automations still apply changes directly, without the card's confirmation step.
+
 ### What You Get
 
 **Fan entity** (per HV ventilation circuit):
-- Continuous speed slider: 0–100% (temporary override, keeps time program active); values below the device minimum are clamped to 15 %, 0 turns the circuit off
+- Continuous speed slider: 0–100%. Cloud and Hybrid use a temporary override. Local saves the constant setpoint and activates constant mode. Values below the device minimum are clamped to 15 %, 0 turns the circuit off.
 - Turn on/off toggle (standby mode)
 - Configurable turn-on mode: resume the last observed week1/week2 program, or explicitly activate week1/week2 (resume defaults to week1 until a weekly program has been observed)
 - Debounced slider input (1.5s) to prevent API rate-limiting
@@ -106,7 +149,7 @@ Plants and circuits are discovered automatically from your account.
 
 **Options** (configurable per integration entry):
 - Turn-on mode: resume / week1 / week2
-- Temporary override duration: until end of current phase (default, v0.15.0+) / 4 hours / until midnight
+- Temporary override duration for ventilation and heating: until end of current phase (default) / 4 hours / until midnight. Hot water changes always end at midnight.
 - Polling interval (default and minimum: 15 minutes, as agreed with Hoval in #24; 30 and 60 minutes selectable)
 
 **Services:**
@@ -114,7 +157,7 @@ Plants and circuits are discovered automatically from your account.
 
 **Under the hood:**
 - 2-step token management (ID token + Plant Access Token) with TTL caching, auto-refresh, and single-flight locking (concurrent requests trigger at most one token refresh)
-- Skips API calls when plant is offline, invalidates token cache on reconnect. The gateway reconnects to the cloud about every 48 minutes, and a poll sometimes sees this as "offline" for one poll. A single offline poll keeps the previous values, and only the plant's online sensor shows it. If the plant stays offline for two consecutive polls (about 30 minutes), the circuit entities become unavailable, *Error* and the active event count become unknown, the integration logs one warning, and it logs one info message when the plant is back online
+- When Hoval reports a plant offline, the integration skips further requests for that plant and invalidates its cached token. A single offline poll keeps previous cloud values. The plant's *Online* sensor and the HomeVent *Cloud connection* sensor turn off immediately. After two consecutive offline polls, cloud-only circuit entities become unavailable, *Error* and the active event count become unknown, and the integration logs one warning. It logs one info message when the plant is back online.
 - Parallel API fetches for circuits, live values, programs, events, and weather, with at most eight circuit fetches in flight
 - Control commands are serialized per plant and circuit. Ambiguous write failures (timeouts, connection errors, 429/5xx) are reported without automatically repeating the command; reads retain their transient-error retries.
 - Tiered caching reduces API calls: programs and circuit details hourly (including empty responses), weather forecast hourly, events with every poll. Program caches are separate for each plant and circuit.
@@ -189,14 +232,12 @@ directly in your own network over **Modbus TCP**. That is fast (default every 30
 Hoval account and keeps working when the cloud is down or blocked. The integration can use it in two ways:
 
 - **Hybrid:** you keep your cloud entry and add the gateway in its options, or you set up a new
-  entry with **Cloud account + local Modbus (hybrid)**. Live values, program and
+  entry with **Hybrid · Account and Modbus gateway**. Live values, program and
   setpoints of the ventilation unit then come from the gateway; the cloud still supplies what only it
   has, at the configured cloud interval (at least 15 minutes).
 - **Local only:** no account at all. You add the gateway as its own entry.
 
-When you add the integration, the menu offers three options: **Hoval Connect cloud account** (cloud only,
-as before), **Cloud account + local Modbus (hybrid)** and **Local gateway (Modbus TCP, no account)**. The last
-two need Modbus switched on at the gateway, see step 1.
+Both modes need Modbus switched on at the gateway, see step 1.
 
 Scope: **HomeVent (HV) units only.** Heating, hot-water, solar and other circuits stay cloud-only.
 
@@ -223,19 +264,19 @@ briefly releases its own connection so the check can reach the gateway.
 
 #### 2. Add the gateway
 
-- **Hybrid, new entry:** **Add Integration > Hoval Connect > Cloud account + local Modbus (hybrid)**.
-  Step 1 asks for your Hoval account, step 2 for the gateway (host, port 502, unit id 1, Modbus polling
-  interval, and the plant if your account has several). The result is the same as the next point: a cloud
-  entry whose options hold the gateway.
-- **Hybrid, existing entry:** **Settings > Devices & services > Hoval Connect > Configure**, then fill in *Modbus gateway
-  host* (IP address or name of the gateway), port (502), unit id (1) and the *Modbus polling interval*
-  (10, 30, 60 or 120 seconds, default 30). If your account has several plants, pick the one the
-  gateway belongs to. An empty host means cloud only, exactly as before. Existing entities keep their
-  entity IDs, history and long-term statistics. Saving checks a new or changed gateway address;
-  saving other options leaves the gateway alone.
-- **Local only:** **Add Integration > Hoval Connect > Local gateway (Modbus TCP, no account)** and enter
-  host, port and unit id. The integration finds the HV units itself. This creates new entities (it is
-  not a drop-in for an existing cloud entry). **Reconfigure** changes the gateway's address later.
+- For a new **Hybrid** entry, choose **Add Integration > Hoval Connect > Hybrid**. Sign in, then
+  enter the gateway address and choose the plant if your account has several.
+- To keep your current entity IDs, history and statistics, open the existing cloud entry under
+  **Settings > Devices & services > Hoval Connect > Configure > Add Modbus gateway**.
+  Later, use **Edit Modbus gateway** to change the address or **Disable Modbus** to return to
+  cloud polling. Confirming removal leaves the gateway itself untouched.
+- For a standalone **Local** entry, choose **Add Integration > Hoval Connect > Local** and enter
+  the gateway address. This creates new entities. Use **Reconfigure** to change the address later.
+
+Under **Advanced**, the gateway defaults are port 502, unit ID 1 and a 30-second polling interval
+(10, 30, 60 or 120 seconds). Saving checks a new or changed gateway address. For a cloud or
+hybrid entry, **General settings** controls fan startup, override duration and the cloud polling
+interval. For a local entry, **Configure** opens fan startup and local polling directly.
 
 #### What each mode provides
 

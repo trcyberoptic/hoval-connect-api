@@ -44,6 +44,9 @@ class _Flow:
     def async_show_form(self, **kwargs):
         return kwargs
 
+    def async_show_menu(self, **kwargs):
+        return kwargs
+
     def async_create_entry(self, **kwargs):
         return kwargs
 
@@ -89,21 +92,28 @@ def runtime(monkeypatch):
     def load(modern=True):
         if isinstance(sys.modules.get("voluptuous"), MagicMock):
             monkeypatch.delitem(sys.modules, "voluptuous")
-        importlib.import_module("voluptuous")
+        vol = importlib.import_module("voluptuous")
         names = (
             "homeassistant",
             "homeassistant.config_entries",
+            "homeassistant.data_entry_flow",
             "homeassistant.const",
             "homeassistant.core",
             "homeassistant.exceptions",
             "homeassistant.helpers",
             "homeassistant.helpers.config_validation",
+            "homeassistant.helpers.selector",
             "homeassistant.helpers.device_registry",
             "homeassistant.helpers.entity_registry",
             "homeassistant.helpers.aiohttp_client",
         )
         for name in names:
             monkeypatch.setitem(sys.modules, name, ModuleType(name))
+        sys.modules["homeassistant.data_entry_flow"].section = lambda schema, options: schema
+        selectors = sys.modules["homeassistant.helpers.selector"]
+        selectors.SelectSelectorConfig = dict
+        selectors.SelectSelector = lambda config: vol.In(config["options"])
+        sys.modules["homeassistant"].setup = SimpleNamespace(async_when_setup=MagicMock())
         entries = sys.modules["homeassistant.config_entries"]
         entries.ConfigEntry = _ConfigEntry
         entries.ConfigFlow = _Flow
@@ -134,7 +144,9 @@ def runtime(monkeypatch):
         errors = sys.modules["homeassistant.exceptions"]
         errors.HomeAssistantError = type("HomeAssistantError", (Exception,), {})
         errors.ServiceValidationError = type("ServiceValidationError", (Exception,), {})
-        sys.modules["homeassistant.helpers.config_validation"].entity_ids = list
+        cv = sys.modules["homeassistant.helpers.config_validation"]
+        cv.entity_ids = list
+        cv.config_entry_only_config_schema = MagicMock()
         device_registry = sys.modules["homeassistant.helpers.device_registry"]
         if modern == "dataclass":
             device_registry.DeviceInfo = _DataclassDeviceInfo
@@ -234,14 +246,19 @@ async def test_corrupt_options_do_not_block_setup_or_form(runtime):
     assert entry.runtime_data.coordinator.update_interval.total_seconds() == 900
     flow = ctx.config_flow.HovalConnectOptionsFlow()
     flow.config_entry = entry
-    result = await flow.async_step_init()
-    assert result["data_schema"]({}) == {
+    assert (await flow.async_step_init())["menu_options"] == ["general", "add_gateway"]
+    general = await flow.async_step_general()
+    result = await flow.async_step_general(general["data_schema"]({}))
+    assert result["data"] == {
         "scan_interval": 900,
         "override_duration": "endOfPhase",
         "turn_on_mode": "resume",
-        "modbus_port": 502,
-        "modbus_unit_id": 1,
-        "modbus_scan_interval": 30,
+    }
+    gateway = await flow.async_step_add_gateway()
+    assert gateway["data_schema"]({"host": "gw"})["advanced"] == {
+        "port": 502,
+        "unit_id": 1,
+        "modbus_scan_interval": "30",
     }
 
 

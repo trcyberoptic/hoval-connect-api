@@ -66,7 +66,7 @@ PLANT_TOKEN_TTL = timedelta(minutes=12)
 # 30 or 60, to the default, so existing installs move to it without migration.
 DEFAULT_SCAN_INTERVAL = timedelta(minutes=15)
 CONF_SCAN_INTERVAL = "scan_interval"
-SCAN_INTERVAL_OPTIONS = {900: "15 minutes", 1800: "30 minutes", 3600: "60 minutes"}
+SCAN_INTERVAL_OPTIONS = (900, 1800, 3600)
 
 # Local Modbus TCP mode (TTE-GW gateway). "Local only" entries carry
 # CONF_MODE == MODE_LOCAL and the gateway address in their data; cloud entries
@@ -115,12 +115,7 @@ PRE_FILTER_CLEANING_CODE = 511
 DEFAULT_MODBUS_PORT = 502
 DEFAULT_MODBUS_UNIT_ID = 1
 DEFAULT_MODBUS_SCAN_INTERVAL = 30
-MODBUS_SCAN_INTERVAL_OPTIONS = {
-    10: "10 seconds",
-    30: "30 seconds",
-    60: "1 minute",
-    120: "2 minutes",
-}
+MODBUS_SCAN_INTERVAL_OPTIONS = (10, 30, 60, 120)
 # Discovery probes several unit ids over a slow serial-bridged gateway; bound
 # the whole validation so the setup dialog cannot hang.
 MODBUS_VALIDATION_TIMEOUT_S = 60

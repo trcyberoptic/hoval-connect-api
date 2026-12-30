@@ -439,6 +439,26 @@ def _is_modbus_served(circuit: HovalCircuitData) -> bool:
     return circuit.modbus_served or circuit.modbus is not None
 
 
+def hv_connections(
+    coordinator: HovalDataCoordinator, plant_id: str, path: str
+) -> tuple[bool | None, bool | None]:
+    """Cloud and Modbus connectivity for one HomeVent circuit, None if not used.
+
+    A failed refresh keeps the last snapshot. Never infer connectivity from
+    that snapshot, or from the first cached poll of an offline plant.
+    """
+    data = coordinator.data
+    plant = data.plants.get(plant_id)
+    circuit = plant.circuits.get(path) if plant else None
+    fresh = coordinator.last_update_success
+    cloud = modbus = None
+    if not coordinator.is_local:
+        cloud = bool(fresh and plant and plant.is_online and circuit_cloud_available(data, circuit))
+    if coordinator.is_local or (circuit and _is_modbus_served(circuit)):
+        modbus = bool(fresh and circuit and circuit.modbus is not None)
+    return cloud, modbus
+
+
 def circuit_cloud_available(data: HovalData, circuit: HovalCircuitData | None) -> bool:
     """Whether this snapshot carries current cloud data for the circuit.
 

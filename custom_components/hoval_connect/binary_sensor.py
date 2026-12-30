@@ -20,6 +20,7 @@ from .coordinator import (
     HovalDataCoordinator,
     HovalPlantData,
     circuit_value_available,
+    hv_connections,
 )
 
 
@@ -44,6 +45,13 @@ async def async_setup_entry(
                 known.add(uid_error)
                 entities.append(HovalPlantError(coordinator, plant_id, plant_data))
             for path, circuit in plant_data.circuits.items():
+                if circuit.circuit_type == CIRCUIT_TYPE_HV:
+                    cloud, modbus = hv_connections(coordinator, plant_id, path)
+                    for source, status in (("cloud", cloud), ("modbus", modbus)):
+                        uid = f"{plant_id}_{path}_{source}_connected"
+                        if status is not None and uid not in known:
+                            known.add(uid)
+                            entities.append(HovalConnection(coordinator, plant_id, circuit, source))
                 uid_tc = f"{plant_id}_{path}_temporary_change"
                 if not coordinator.is_local and uid_tc not in known:
                     known.add(uid_tc)
@@ -66,6 +74,39 @@ async def async_setup_entry(
         _add_new()
 
     entry.async_on_unload(async_dispatcher_connect(hass, SIGNAL_NEW_CIRCUITS, _on_new_circuits))
+
+
+class HovalConnection(CoordinatorEntity[HovalDataCoordinator], BinarySensorEntity):
+    """Keep each control route visible even when the fan is unavailable."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        coordinator: HovalDataCoordinator,
+        plant_id: str,
+        circuit: HovalCircuitData,
+        source: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self._plant_id = plant_id
+        self._path = circuit.path
+        self._source = source
+        self._attr_translation_key = f"{source}_connected"
+        self._attr_unique_id = f"{plant_id}_{self._path}_{self._attr_translation_key}"
+        self._attr_device_info = circuit_device_info(coordinator, plant_id, circuit)
+
+    @property
+    def available(self) -> bool:
+        """A failed poll is a connectivity result, even without fresh measurements."""
+        return self.coordinator.data is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        cloud, modbus = hv_connections(self.coordinator, self._plant_id, self._path)
+        return cloud if self._source == "cloud" else modbus
 
 
 class HovalPlantOnline(CoordinatorEntity[HovalDataCoordinator], BinarySensorEntity):

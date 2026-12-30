@@ -6,9 +6,11 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
+from homeassistant import setup as ha_setup
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_ENTITY_ID, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -41,6 +43,8 @@ from .options import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -279,6 +283,23 @@ def _async_register_services(hass: HomeAssistant) -> None:
         _service_reset,
         schema=_RESET_TEMPORARY_CHANGE_SCHEMA,
     )
+
+
+async def _async_register_card(hass: HomeAssistant, _component: str) -> None:
+    """Expose only the bundled module, leaving dashboard resources to the user."""
+    # The HTTP integration is loaded by the time this callback runs.
+    from homeassistant.components.http import StaticPathConfig
+
+    card = Path(__file__).parent / "frontend" / "hoval-homevent-card.js"
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(f"/{DOMAIN}/{card.name}", str(card), cache_headers=False)]
+    )
+
+
+async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
+    """Register the optional card once per HA instance, independent of entry reloads."""
+    ha_setup.async_when_setup(hass, "http", _async_register_card)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HovalConnectConfigEntry) -> bool:
